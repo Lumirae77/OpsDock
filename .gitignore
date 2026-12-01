@@ -1,0 +1,20 @@
+# User-local runtime configuration and diagnostics
+Settings.json
+UsageSnapshot.json
+UsageHistory.json
+StartupDisabledBackup.json
+*.log
+*.jsonl
+Diagnostics-*.txt
+backups/
+*.bak
+*.tmp
+
+# Local screenshots and captures
+*.jpg
+*.jpeg
+*.png
+!OpsDock.png
+
+# Developer-local helper scripts and generated artefacts
+_*.py
