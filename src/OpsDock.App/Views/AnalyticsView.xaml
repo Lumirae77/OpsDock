@@ -1,0 +1,28 @@
+<UserControl x:Class="OpsDock.App.Views.AnalyticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,22,28,30">
+            <TextBlock Text="Аналитика" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
+            <TextBlock Text="Сводные показатели и динамика локальной истории" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,5,0,18" />
+            <UniformGrid Columns="4">
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,8,0"><StackPanel><TextBlock Text="Всего операций" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding TotalOperationsText}" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,8,0,0" /></StackPanel></Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,8,0"><StackPanel><TextBlock Text="Успешные" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding SuccessfulOperationsText}" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" Margin="0,8,0,0" /></StackPanel></Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,8,0"><StackPanel><TextBlock Text="Ошибки" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding FailedOperationsText}" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" Margin="0,8,0,0" /></StackPanel></Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="16"><StackPanel><TextBlock Text="Сессии" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding TotalSessionsText}" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,8,0,0" /></StackPanel></Border>
+            </UniformGrid>
+            <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Text="Операции по дням" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <ItemsControl ItemsSource="{Binding Timeline}" Height="170" Margin="0,18,0,0">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate><DataTemplate><StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center"><TextBlock Text="{Binding Count}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" /><Border Height="120" Width="34" Background="{DynamicResource ProgressTrackBrush}" CornerRadius="5" Margin="0,5"><Grid VerticalAlignment="Bottom"><Border Height="{Binding Height}" Background="{DynamicResource AccentBrush}" CornerRadius="5" /></Grid></Border><TextBlock Text="{Binding Label}" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" /></StackPanel></DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+            <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,14,0,0">
+                <StackPanel><TextBlock Text="Популярные инструменты" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" /><ItemsControl ItemsSource="{Binding PopularTools}" Margin="0,15,0,0"><ItemsControl.ItemTemplate><DataTemplate><StackPanel Margin="0,0,0,12"><DockPanel><TextBlock Text="{Binding Name}" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding Count}" Foreground="{DynamicResource PrimaryTextBrush}" DockPanel.Dock="Right" /></DockPanel><ProgressBar Value="{Binding SharePercent}" Maximum="100" Height="6" Margin="0,5,0,0" /></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

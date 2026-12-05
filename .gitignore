@@ -18,3 +18,23 @@ backups/
 
 # Developer-local helper scripts and generated artefacts
 _*.py
+
+# .NET build outputs
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# Generated publish artifacts
+artifacts/
+
+# Synthetic fixture, not runtime history
+!tests/OpsDock.AgentBridge.Tests/Fixtures/tool-history.valid.jsonl
+# Local-only PC Remote state
+pult-*.json
+*.sqlite*
+*.db
+.env*
+*.pfx
+*.pem

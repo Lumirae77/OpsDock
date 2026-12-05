@@ -1,0 +1,51 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('measure', 'framework-dependent', 'self-contained')]
+    [string]$Mode = 'measure',
+    [string]$Runtime = 'win-x64'
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$project = Join-Path $repoRoot 'src\OpsDock.App\OpsDock.App.csproj'
+$artifactRoot = Join-Path $repoRoot 'artifacts\publish'
+$localDotnetRoot = Join-Path (Split-Path -Parent $repoRoot) '.dotnet'
+$localDotnet = Join-Path $localDotnetRoot 'dotnet.exe'
+if (Test-Path $localDotnet) {
+    $env:DOTNET_ROOT = $localDotnetRoot
+    $env:PATH = "$localDotnetRoot;$env:PATH"
+    $dotnetCommand = $localDotnet
+}
+else {
+    $dotnetCommand = (Get-Command dotnet -ErrorAction Stop).Source
+}
+
+if (-not (Test-Path $project)) { throw "OpsDock project not found: $project" }
+
+function Invoke-OpsDockPublish {
+    param([Parameter(Mandatory)][string]$Profile, [Parameter(Mandatory)][bool]$SelfContained)
+    $output = Join-Path $artifactRoot $Profile
+    New-Item -ItemType Directory -Force $output | Out-Null
+    Write-Host "Publishing $Profile to $output"
+    $compression = if ($SelfContained) { 'true' } else { 'false' }
+    & $dotnetCommand publish $project --configuration Release --runtime $Runtime --self-contained $SelfContained --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for profile '$Profile' (exit $LASTEXITCODE)." }
+    $files = Get-ChildItem $output -File -Recurse
+    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+    [pscustomobject]@{ Profile=$Profile; Output=$output; FileCount=$files.Count; SizeBytes=[long]$bytes; SizeMiB=[math]::Round($bytes / 1MB, 1); SelfContained=$SelfContained }
+}
+
+$results = @()
+switch ($Mode) {
+    'framework-dependent' { $results += Invoke-OpsDockPublish -Profile 'framework-dependent' -SelfContained:$false }
+    'self-contained' { $results += Invoke-OpsDockPublish -Profile 'self-contained' -SelfContained:$true }
+    'measure' {
+        $results += Invoke-OpsDockPublish -Profile 'framework-dependent' -SelfContained:$false
+        $results += Invoke-OpsDockPublish -Profile 'self-contained' -SelfContained:$true
+    }
+}
+$results | Format-Table Profile, FileCount, SizeMiB, SelfContained, Output -AutoSize
+if ($Mode -eq 'measure') {
+    Write-Host 'For a broad Windows audience, prefer the self-contained build; it does not require a separately installed .NET Desktop Runtime.'
+    Write-Host 'The framework-dependent build is smaller but requires the matching .NET 10 Desktop Runtime.'
+}

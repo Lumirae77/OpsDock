@@ -1,99 +1,22 @@
-# OpsDock
+# OpsDock RC6 Complete r3
 
-**Неофициальная панель управления и диагностики Desktop Commander Remote для Windows.**
+OpsDock is a Windows desktop companion to Desktop Commander. It brings app and window controls, diagnostics and the PC Remote panel together.
 
-OpsDock — пользовательское приложение-компаньон, которое объединяет запуск и остановку локального агента Desktop Commander Remote, контроль соединения, живую ленту операций, локальную статистику, журналы и диагностику в одном удобном окне Windows.
+## Run on Windows
 
-> **Независимый проект.** OpsDock не является оригинальным приложением Desktop Commander, не разработан, не принадлежит и не поддерживается разработчиками Desktop Commander. Проект не связан с ними и не одобрен ими. Названия Desktop Commander и Desktop Commander Remote используются только для обозначения программного обеспечения, с которым совместима эта пользовательская утилита.
+Extract the complete package, including the voice folder, to a directory of your choice. Run OpsDock.App.exe. Start your existing Desktop Commander connection; PC Remote is available without a second setup step. Supported actions require an authorized local connection.
 
-## Для чего нужен OpsDock
+Quick media actions can avoid screen capture where supported. Visual actions use a fresh, in-memory display frame and check the target and the result. The app can route routine work away from fullscreen Thorium on the primary display. App hints are local and version-specific; this release does not claim that hints speed up every command.
 
-- **Запуск и остановка агента:** запустить Desktop Commander Remote, остановить работающий агент или перезапустить подключение из главного окна либо меню системного трея.
-- **Контроль состояния:** видеть, запущен ли агент, находится ли он в процессе запуска или остановлен; просматривать процессы и время работы, когда оно доступно.
-- **Наблюдение за операциями:** отслеживать последние вызовы инструментов, чтение и запись файлов, редактирование, поиск, операции с процессами и команды терминала.
-- **Точная локальная статистика:** видеть накопительное число вызовов локального агента, успешные операции, ошибки и сессии. Счётчик обновляется каждые три секунды и не пытается оценивать месячную квоту аккаунта.
-- **Отладка:** формировать диагностический отчёт, проверять Node.js и npx, открывать журналы и анализировать процессы агента.
-- **Настройки:** менять системную/тёмную/светлую тему, цветовой акцент, размер окна и поведение автозапуска Windows.
-- **Системный трей:** оставлять панель доступной из области уведомлений.
+## Build from source
 
-OpsDock — это панель управления и наблюдения. Она не заменяет upstream-агент Desktop Commander и не реализует MCP-инструменты вместо него.
+On Windows with the .NET SDK specified in global.json:
 
-## Совместимость
+    dotnet build OpsDock.sln -c Release
+    dotnet test OpsDock.sln -c Release
+    dotnet publish src/OpsDock.App/OpsDock.App.csproj -c Release
+    dotnet publish VoiceActions/Bridge/Bridge.csproj -c Release
 
-- Windows 10/11 (разработка и тестирование выполняются на Windows 11)
-- PowerShell 5.1
-- WPF и Windows Forms
-- Node.js / npx для upstream Remote Agent launcher
-- Рабочая установка Desktop Commander Remote
+Keep the published bridge files in the portable app's voice folder. The compact screen capture buffer does not write image files. Do not include local configuration, logs, screenshots or app hints when reporting issues.
 
-## Как работает приложение
-
-Панель запускается локально. Она вызывает upstream Windows launcher, считывает состояние процессов агента, локальную статистику из конфигурации и историю вызовов инструментов. Лента активности показывает отфильтрованное описание операций; полное содержимое файлов и вывод процессов в ней не отображаются.
-
-Upstream launcher загружается из оригинального проекта по адресу:
-
-    irm -ErrorAction Stop https://raw.githubusercontent.com/wonderwhy-er/DesktopCommanderMCP/main/scripts/remote/remote-windows.ps1 | iex
-
-Ссылка на launcher намеренно ведёт в оригинальный репозиторий. OpsDock не заявляет авторство или владение upstream-агентом.
-
-## Живая лента и статистика
-
-Панель читает локальные данные агента:
-
-- %USERPROFILE%\.claude-server-commander\config.json
-- %USERPROFILE%\.claude-server-commander\tool-history.jsonl
-
-Основной счётчик показывает локальное значение usageStats.totalToolCalls, а также успешные вызовы, ошибки и сессии. Данные обновляются каждые три секунды. Это локальная накопительная статистика, **а не оценка месячной квоты аккаунта**.
-
-Лента активности показывает тип операции, время, краткое описание цели и статус, если его удаётся определить. Типичные значения, похожие на секреты, маскируются. Полное содержимое файлов, вывод процессов и учётные данные не отображаются.
-
-## Внешний вид и автозапуск
-
-- Системная, тёмная и светлая темы
-- Системный, готовый или пользовательский цветовой акцент
-- Изменяемый размер окна с сохранением между запусками
-- Доступ из системного трея
-- Необязательный автозапуск вместе с Windows
-
-## Установка и локальный запуск
-
-Текущая установка на компьютере разработчика находится в:
-
-    %LOCALAPPDATA%\DesktopCommanderRemote
-
-Имя каталога сохранено ради совместимости с существующими пользовательскими настройками и автозапуском. Само приложение называется OpsDock.
-
-Ручной запуск панели:
-
-    $AppDir = Join-Path $env:LOCALAPPDATA 'DesktopCommanderRemote'
-    powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$AppDir\OpsDock.ps1" -Show
-
-Отдельный запуск upstream-агента:
-
-    & "$AppDir\Start-DesktopCommander-Agent.cmd"
-
-Вспомогательный скрипт автозапуска — StartOpsDock.vbs. Автозапуск можно включить или отключить в настройках OpsDock.
-
-## Структура исходников
-
-- OpsDock.ps1 — WPF-панель, опрос состояния, интеграция с треем и управление агентом.
-- OpsDock-Extras.ps1 — темы, настройки, FAQ, живая статистика операций и лента активности.
-- BuildOpsDockIcon.ps1 — генерация иконок приложения.
-- OpsDock.ico и OpsDock.png — иконки приложения.
-- StartOpsDock.vbs — скрытый STA-запуск панели при входе в Windows.
-- Start-DesktopCommander-Agent.cmd — запуск upstream Windows Remote Agent launcher.
-- README.md — документация проекта.
-
-Пользовательские настройки и журналы хранятся локально в %LOCALAPPDATA%\DesktopCommanderRemote и не относятся к исходникам проекта.
-
-## Приватность и безопасность
-
-- Сам OpsDock работает локально.
-- История вызовов и конфигурация читаются из профиля текущего пользователя.
-- Диагностические отчёты и журналы могут содержать локальные пути, идентификаторы процессов и сведения об окружении. Проверяй их перед отправкой кому-либо.
-- Не добавляй в GitHub файлы .env, API-ключи, токены, локальный config.json, tool-history.jsonl, журналы, персональные данные и настройки конкретного компьютера.
-- Upstream launcher загружается из оригинального GitHub-проекта. Перед запуском проверяй его источник и изменения.
-
-## Статус проекта
-
-OpsDock — независимая пользовательская утилита. Это не официальный продукт, не официальный канал поддержки и не проект, одобренный разработчиками Desktop Commander. Совместимость может меняться при изменениях upstream launcher или агента.
+Check SHA256SUMS.txt against the portable files before use.

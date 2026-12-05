@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpsDock.Core\OpsDock.Core.csproj" /><ProjectReference Include="..\..\WindowActions\Wpf\Wpf.csproj" /><ProjectReference Include="..\..\VoiceActions\Windows\Windows.csproj" /><ProjectReference Include="..\..\WindowsShell\Windows\Windows.csproj" />
+    <ProjectReference Include="..\OpsDock.Storage\OpsDock.Storage.csproj" />
+    <ProjectReference Include="..\OpsDock.AgentBridge\OpsDock.AgentBridge.csproj" />
+    <ProjectReference Include="..\OpsDock.Analytics\OpsDock.Analytics.csproj" />
+    <ProjectReference Include="..\OpsDock.Infrastructure\OpsDock.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.4" />
+    <Resource Include="..\..\OpsDock.png" Link="Assets\OpsDock.png" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Version>2.0.1</Version>
+    <AssemblyVersion>2.0.1.0</AssemblyVersion>
+    <FileVersion>2.0.1.0</FileVersion>
+    <InformationalVersion>2.0.1-pult-rc.6</InformationalVersion>
+    <Title>OpsDock</Title>
+    <Product>OpsDock</Product>
+    <Company>Independent user project</Company>
+    <Description>Unofficial local control and diagnostics panel for Desktop Commander Remote.</Description>
+    <!-- This is a WPF startup: manifest configures DPI before the WPF HWND; WinForms here is used only for the tray. --><NoWarn>$(NoWarn);WFO0003</NoWarn><ApplicationManifest>CursorPreview.manifest</ApplicationManifest><ApplicationIcon>..\..\OpsDock.ico</ApplicationIcon>
+  </PropertyGroup>
+
+</Project>

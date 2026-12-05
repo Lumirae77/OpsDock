@@ -1,0 +1,17 @@
+{
+  "usageStats": {
+    "totalToolCalls": 17,
+    "successfulCalls": 15,
+    "failedCalls": 2,
+    "totalSessions": 3,
+    "filesystemOperations": 4,
+    "terminalOperations": 5,
+    "editOperations": 2,
+    "searchOperations": 1,
+    "configOperations": 2,
+    "processOperations": 3,
+    "firstUsed": 1764500000,
+    "lastUsed": 1764586400,
+    "toolCounts": { "read_file": 8, "start_process": 4 }
+  }
+}

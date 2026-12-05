@@ -1,0 +1,137 @@
+<UserControl x:Class="OpsDock.App.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="28,22,28,30">
+            <Grid Margin="0,0,0,18">
+                <StackPanel>
+                    <TextBlock Text="ПАНЕЛЬ УПРАВЛЕНИЯ / ОБЗОР" Foreground="{DynamicResource MutedTextBrush}"
+                               FontSize="10" FontWeight="SemiBold" />
+                    <TextBlock Text="Состояние системы" Foreground="{DynamicResource PrimaryTextBrush}"
+                               FontSize="25" FontWeight="SemiBold" Margin="0,7,0,0" />
+                    <TextBlock Text="Сводка локального агента и операций Desktop Commander Remote"
+                               Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" Margin="0,5,0,0" />
+                </StackPanel>
+                <Button Content="Обновить" Command="{Binding RefreshCommand}" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Padding="16,9" />
+            </Grid>
+
+            <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="18" Padding="22">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="СОСТОЯНИЕ АГЕНТА" Foreground="{DynamicResource MutedTextBrush}"
+                                   FontSize="10" FontWeight="SemiBold" />
+                        <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                            <TextBlock Text="{Binding AgentStatusText}" FontSize="27" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                            <Border Background="{DynamicResource SuccessBackgroundBrush}" CornerRadius="9" Padding="9,4" Margin="12,4,0,0"
+                                    VerticalAlignment="Top">
+                                <TextBlock Text="{Binding AgentStatus}" Foreground="{DynamicResource SuccessBrush}"
+                                           FontSize="9" FontWeight="Bold" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="Desktop Commander Remote · локальное подключение · Windows"
+                                   Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" Margin="0,7,0,0" />
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource DangerBrush}"
+                                   TextWrapping="Wrap" FontSize="11" Margin="0,12,16,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Запустить" Command="{Binding StartCommand}" Padding="15,9" Margin="0,0,8,0" />
+                            <Button Content="Остановить" Command="{Binding StopCommand}" Padding="15,9" />
+                        </StackPanel>
+                        <Button Content="Перезапустить" Command="{Binding RestartCommand}" Padding="15,8"
+                                HorizontalAlignment="Right" Margin="0,8,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <UniformGrid Columns="4" Margin="0,14,0,0">
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,9,0">
+                    <StackPanel><TextBlock Text="Всего операций" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" /><TextBlock Text="{Binding TotalOperationsText}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0" /><TextBlock Text="За всё время" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,3,0,0" /></StackPanel>
+                </Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,9,0">
+                    <StackPanel><TextBlock Text="Успешные" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" /><TextBlock Text="{Binding SuccessfulOperationsText}" Foreground="{DynamicResource SuccessBrush}" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0" /><TextBlock Text="Подтверждённые" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,3,0,0" /></StackPanel>
+                </Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,9,0">
+                    <StackPanel><TextBlock Text="Ошибки" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" /><TextBlock Text="{Binding FailedOperationsText}" Foreground="{DynamicResource DangerBrush}" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0" /><TextBlock Text="По upstream-счётчику" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,3,0,0" /></StackPanel>
+                </Border>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="16">
+                    <StackPanel><TextBlock Text="Всего сессий" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" /><TextBlock Text="{Binding TotalSessionsText}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0" /><TextBlock Text="За всё время" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,3,0,0" /></StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,7,0">
+                    <StackPanel>
+                        <TextBlock Text="Активность операций" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="Количество импортированных вызовов по дням" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,4,0,0" />
+                        <ItemsControl ItemsSource="{Binding Timeline}" Height="132" Margin="0,18,0,0">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding Count}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="9" HorizontalAlignment="Center" />
+                                        <Border Height="94" Width="22" Background="{DynamicResource ProgressTrackBrush}" CornerRadius="5" VerticalAlignment="Bottom" Margin="0,5,0,5">
+                                            <Grid VerticalAlignment="Bottom">
+                                                <Border Height="{Binding Height}" Background="{DynamicResource AccentBrush}" CornerRadius="5" VerticalAlignment="Bottom" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource MutedTextBrush}" FontSize="9" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="7,0,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Популярные инструменты" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="По числу вызовов" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,4,0,0" />
+                        <ItemsControl ItemsSource="{Binding PopularTools}" Margin="0,16,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,13">
+                                        <DockPanel><TextBlock Text="{Binding Name}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" /><TextBlock Text="{Binding Count}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="10" DockPanel.Dock="Right" /></DockPanel>
+                                        <ProgressBar Value="{Binding SharePercent}" Maximum="100" Height="5" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Text="Последние операции" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="Локальная история вызовов Desktop Commander" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" Margin="0,4,0,0" />
+                    <ItemsControl ItemsSource="{Binding RecentOperations}" Margin="0,12,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <StackPanel><TextBlock Text="{Binding ToolName}" Foreground="{DynamicResource PrimaryTextBrush}" FontFamily="Consolas" FontSize="11" /><TextBlock Text="{Binding Summary}" Foreground="{DynamicResource MutedTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" /></StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Timestamp, StringFormat={}{0:dd.MM.yyyy HH:mm:ss}}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Status}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="10" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="Операций пока нет" Foreground="{DynamicResource MutedTextBrush}" FontSize="11"
+                               HorizontalAlignment="Center" Margin="0,12,0,0">
+                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding RecentOperations.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+            <TextBlock Text="{Binding LastUpdated, StringFormat='Обновлено: {0:dd.MM.yyyy HH:mm:ss}'}"
+                       Foreground="{DynamicResource MutedTextBrush}" FontSize="9" HorizontalAlignment="Right" Margin="0,12,2,0" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
