@@ -16,17 +16,22 @@ internal static class CursorPreviewRendering
     [DllImport("user32.dll")] private static extern bool AreDpiAwarenessContextsEqual(nint first,nint second);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
 
-    internal static void BeforeStartup()
+    private static RenderMode mode;
+
+    internal static void BeforeStartup(string[] args)
     {
-        RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
-        Write("startup: forced WPF SoftwareOnly");
+        mode = !ConsumerBuild.Enabled || args.Contains("--safe-rendering", StringComparer.Ordinal) ||
+            Environment.GetEnvironmentVariable("OPSDOCK_SOFTWARE_RENDERING") == "1"
+            ? RenderMode.SoftwareOnly : RenderMode.Default;
+        RenderOptions.ProcessRenderMode = mode;
+        Write($"startup: WPF {mode}");
     }
     internal static void Trace(Window window)
     {
         window.SourceInitialized+=(_,_) =>
         {
             if(PresentationSource.FromVisual(window) is HwndSource source && source.CompositionTarget is { } target)
-                target.RenderMode=RenderMode.SoftwareOnly;
+                target.RenderMode = mode;
             Describe("source",window);
         };
         window.Loaded+=(_,_)=>Describe("loaded",window);
@@ -46,6 +51,8 @@ internal static class CursorPreviewRendering
         var count=window.Content is DependencyObject content?VisualTreeHelper.GetChildrenCount(content):0;
         Write(FormattableString.Invariant($"{phase}: pmv2={pm}, dpi={dpi}, render={mode}, visible={window.IsVisible}, size={window.ActualWidth:F0}x{window.ActualHeight:F0}, children={count}, tier={RenderCapability.Tier>>16}"));
     }
+    internal static void Milestone(string name) => Write(name);
+
     private static void Write(string line)
     {
         try

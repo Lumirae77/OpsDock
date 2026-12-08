@@ -63,6 +63,12 @@ Check(Allowed(new VisualGesture.Scroll(pa,-2))&&!Allowed(new VisualGesture.Scrol
 Check(Allowed(new VisualGesture.Text("sample\nline"))&&!Allowed(new VisualGesture.Text("sample\0")),"gestures text control codes limited");
 Check(Allowed(new VisualGesture.Key(0x0D))&&Allowed(new VisualGesture.Chord([0x11,0x41])),"gestures keys and keyboard shortcuts");
 Check(!Allowed(new VisualGesture.Chord([0x11,0x12,0x2E]))&&!Allowed(new VisualGesture.Chord([0x5B,0x52])),"gestures no secure/system chords");
+var glide=CursorGlide.Plan(new FramePoint(-1700,-45),new FramePoint(-1580,65));
+Check(glide.Length==8&&glide[^1]==new FramePoint(-1580,65),"glide includes exact target and supports negative monitor coordinates");
+Check(glide[0].X+1700<glide[3].X-glide[2].X,"glide accelerates smoothly");
+Check(glide.Zip(glide.Skip(1),(x,y)=>x.X<=y.X&&x.Y<=y.Y).All(x=>x),"glide does not overshoot or reverse");
+Check(CursorGlide.Plan(new FramePoint(2,2),new FramePoint(2,2)).SequenceEqual([new FramePoint(2,2)]),"stationary pointer yields no duplicate path");
+
 var backend=new VisualTestBackend();
 var runner=new VisualGestureRunner(backend);
 Check(runner.Run(new VisualGesture.Click(pa,MouseSide.Right),mon,win)==GestureOutcome.DispatchedUnverified && backend.Events.SequenceEqual(["move","down:Right","up:Right"]),"runner right click dispatch honest");
@@ -148,6 +154,7 @@ Check(ViewingRoute.WorkScreen(["main","aux"],"main",ViewingRoute.PriorityScreen(
     user.Begin(origin,10,true);user.EndMove(hover,hover,11,true);
     Check(user.Restore(hover,12,true,true,true) is null,"user input stamp prevents pointer restore");
     user.Begin(hover,13,true);user.EndMove(click,click,14,true);
+    Check(!user.CanContinue,"user intervention cancels following dispatch as well as restore");
     Check(user.Restore(click,14,true,true,true) is null,"user motion between gestures cancels lifetime restore");
     var safety=new SessionPointerReturn();
     safety.Begin(origin,10,true);safety.EndMove(hover,hover,11,true);

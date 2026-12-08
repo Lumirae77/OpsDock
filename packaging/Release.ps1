@@ -66,6 +66,10 @@ New-Item -ItemType Directory -Force $portableRoot, $sourceRoot | Out-Null
 
 try {
     Copy-Item -LiteralPath $publishExe -Destination $portableRoot
+    $receiverRoot = Join-Path (Split-Path -Parent $publishExe) 'Receiver'
+    $receiverExe = Join-Path $receiverRoot 'OpsDock.ScreenReceiver.exe'
+    if (!(Test-Path -LiteralPath $receiverExe -PathType Leaf)) { throw 'Screen receiver executable is missing.' }
+    Copy-Item -LiteralPath $receiverRoot -Destination (Join-Path $portableRoot 'Receiver') -Recurse
     Copy-Item -LiteralPath (Join-Path $repoRoot 'OpsDock.ico') -Destination $portableRoot
     Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $portableRoot
     Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination (Join-Path $portableRoot 'docs') -Recurse
@@ -117,7 +121,7 @@ try {
         }
     }
 
-    foreach ($directory in @('src', 'tests', 'docs', 'packaging', 'WindowActions', 'VoiceActions', 'WindowsShell')) {
+    foreach ($directory in @('src', 'tests', 'docs', 'packaging', 'WindowActions', 'VoiceActions', 'WindowsShell', 'ScreenView')) {
         Copy-FilteredTree -Source (Join-Path $repoRoot $directory) -Destination (Join-Path $sourceRoot $directory)
     }
 

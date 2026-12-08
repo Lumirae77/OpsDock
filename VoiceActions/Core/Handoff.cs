@@ -11,9 +11,10 @@ public static class HandoffPolicy
 {
     public static bool Deferred(Operation op)=>op is Operation.AppSessionOpen or Operation.AppSessionFrame or Operation.AppSessionVerify or Operation.AppSessionClose or Operation.VisualLayoutProposal or Operation.VisualGestureProposal or Operation.VisualCalculatorClick or Operation.ScreenPrimary or Operation.ScreenSecondary or Operation.NotepadProof or Operation.DigitSeven or Operation.SettingsOpen or Operation.ExplorerOpen
         or Operation.StartPrimary or Operation.StartSecondary or Operation.SettingsFocus or Operation.ExplorerFocus
-        or Operation.LabEditorClick or Operation.LabEditorType or Operation.LabScrollDown or Operation.LabScrollUp or Operation.LabPhysicalClick;
+        or Operation.LabEditorClick or Operation.LabEditorType or Operation.LabScrollDown or Operation.LabScrollUp or Operation.LabPhysicalClick or Operation.LabWindowSequence;
     public static string? Explain(Operation op)=>op switch
     {
+        Operation.LabWindowSequence=>"Создать тестовое окно OpsDock, проверить фокус, свернуть, восстановить, развернуть и восстановить окно.",
         Operation.VisualLayoutProposal=>"Изменить положение или состояние одного подтверждённого окна, без мыши.",
         Operation.VisualGestureProposal=>"Жест по свежему кадру в одном окне Калькулятора, только в специально запущенной пробе.",
         Operation.VisualCalculatorClick=>"Один клик по цифре 7 в подтверждённом Калькуляторе. После разрешения переключитесь на Калькулятор за 3 секунды. В другом окне клик отменится.",
@@ -34,7 +35,7 @@ public static class HandoffPolicy
         Operation.LabPhysicalClick=>"Открыть свой тестовый стенд физического клика; в нём понадобится отдельная кнопка разрешения.",
         _=>null
     };
-    public static bool ReceiptStatus(string s)=>s is "confirmed" or "waiting_for_window_consent" or "rejected" or "needs_user_focus" or "requested_unverified" or "cancelled";
+    public static bool ReceiptStatus(string s)=>s is "confirmed" or "executing" or "waiting_for_window_consent" or "rejected" or "needs_user_focus" or "requested_unverified" or "cancelled";
 }
 public interface IHandoff
 {
@@ -59,7 +60,7 @@ public sealed class FileHandoff(string dedicatedRoot,TimeProvider clock):IHandof
     }
     private long Now => clock.GetUtcNow().ToUnixTimeMilliseconds();
     private const long RetentionMs = 86400000;
-    private static bool InProgress(string status) => status is "claimed" or "waiting_for_window_consent";
+    private static bool InProgress(string status) => status is "claimed" or "executing" or "waiting_for_window_consent";
 
     private Receipt? LoadReceipt(string id) => ReadFile<Receipt>(ReceiptPath(id)) is {} value && value.Id == id ? value : null;
 
@@ -78,7 +79,7 @@ public sealed class FileHandoff(string dedicatedRoot,TimeProvider clock):IHandof
         }
         if (r.ExpiryMs > Now) return r;
         if (receipt is null) Save(r,"expired",new("expired_before_consent"));
-        else Save(r,"requested_unverified",new("claim_expired_no_retry"));
+        else Save(r,"requested_unverified",receipt.Status=="executing" ? receipt.Data : new("claim_expired_no_retry"));
         File.Delete(Pending);
         return null;
     }
@@ -137,7 +138,7 @@ public sealed class FileHandoff(string dedicatedRoot,TimeProvider clock):IHandof
     public async Task<Receipt?> ReadUntilAsync(string id,TimeSpan maxWait,CancellationToken cancel=default)
     {
         if(!Router.ValidId(id)||maxWait<=TimeSpan.Zero||maxWait>TimeSpan.FromSeconds(15))return null;
-        static bool Terminal(Receipt r)=>r.Status is not ("claimed" or "waiting_for_window_consent" or "needs_local_confirmation");
+        static bool Terminal(Receipt r)=>!InProgress(r.Status)&&r.Status!="needs_local_confirmation";
         if(Read(id) is {} first&&Terminal(first))return first;
         if(!Locked(false,()=>true))return null;
         var signal=new SemaphoreSlim(0,1);

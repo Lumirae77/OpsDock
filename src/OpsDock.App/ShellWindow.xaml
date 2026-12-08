@@ -8,6 +8,7 @@
         Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource PrimaryTextBrush}">
     <Grid>
+    <Grid x:Name="DeveloperShell">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="226" />
             <ColumnDefinition Width="*" />
@@ -44,6 +45,8 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <Button Content="&#x41F;&#x443;&#x43B;&#x44C;&#x442;&#x20;&#x41F;&#x41A;" Click="OpenLocalActions_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,8,0,2" />
+                    <Button Content="Действия Windows" AutomationProperties.AutomationId="OpenWindowsActions" Click="WindowsActions_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,2" />
+                    <Button Content="Показ экрана" AutomationProperties.AutomationId="OpenScreenView" Click="ScreenView_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,2" />
                 </StackPanel>
 
                 <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBackgroundBrush}"
@@ -160,5 +163,363 @@
                 </views:SettingsView>
             </Grid>
         </Grid>
+    </Grid>
+    <Grid x:Name="ConsumerHome" Visibility="Collapsed" ClipToBounds="True" TextElement.FontFamily="Segoe UI Variable Text, Segoe UI" Background="{DynamicResource ConsumerHomeBackdropBrush}">
+      <Grid.Resources>
+                <Style x:Key="ConsumerPrimaryAction" TargetType="Button">
+          <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+          <Setter Property="Background" Value="{DynamicResource PanelRaisedBackgroundBrush}"/>
+          <Setter Property="BorderBrush" Value="{DynamicResource ConsumerEdgeBrush}"/>
+          <Setter Property="Padding" Value="17,12"/>
+          <Setter Property="FontWeight" Value="SemiBold"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="ActionSurface" CornerRadius="15" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ActionSurface" Property="BorderBrush" Value="{DynamicResource ButtonAccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="ActionSurface" Property="BorderBrush" Value="{DynamicResource ButtonAccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="ActionSurface" Property="Opacity" Value=".80"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate></Setter.Value></Setter>
+        </Style>
+
+<Style x:Key="ConsumerMenu" TargetType="ContextMenu">
+          <Setter Property="Background" Value="{DynamicResource ConsumerGlassBrush}"/>
+          <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+          <Setter Property="BorderBrush" Value="{DynamicResource ConsumerEdgeBrush}"/>
+          <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+          <Setter Property="Padding" Value="6"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="{TemplateBinding Padding}">
+              <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+            </Border>
+          </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="ConsumerMenuItem" TargetType="MenuItem">
+          <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+          <Setter Property="Padding" Value="12,7"/>
+          <Setter Property="MinWidth" Value="170"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+            <Border x:Name="MenuRow" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+              <DockPanel>
+                <ContentPresenter ContentSource="Icon" Width="25" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource PanelRaisedBackgroundBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate></Setter.Value></Setter>
+        </Style>
+
+        <Style x:Key="ConsumerGlassCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource ConsumerGlassBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ConsumerEdgeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="13"/>
+        </Style>
+      </Grid.Resources>
+      <Grid.ContextMenu>
+        <ContextMenu Style="{StaticResource ConsumerMenu}" Opened="ConsumerContext_Opened" AutomationProperties.AutomationId="ConsumerContextMenu">
+          <MenuItem Header="{DynamicResource CShow}" Click="ScreenView_Click" Style="{StaticResource ConsumerMenuItem}">
+            <MenuItem.Icon>
+              <TextBlock Text="&#xE7F4;" FontSize="16"
+                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </MenuItem.Icon>
+          </MenuItem>
+          <MenuItem Header="{DynamicResource CMenuStats}" Click="ConsumerStatistics_Click" Style="{StaticResource ConsumerMenuItem}">
+            <MenuItem.Icon>
+              <TextBlock Text="&#xE9D2;" FontSize="16"
+                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </MenuItem.Icon>
+          </MenuItem>
+          <MenuItem Header="{DynamicResource CSettings}" Click="ConsumerSettings_Click" Style="{StaticResource ConsumerMenuItem}">
+            <MenuItem.Icon>
+              <TextBlock Text="&#xE713;" FontSize="16"
+                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </MenuItem.Icon>
+          </MenuItem>
+          <MenuItem Header="{DynamicResource CMinimize}" Click="HideToTray_Click" Style="{StaticResource ConsumerMenuItem}">
+            <MenuItem.Icon>
+              <TextBlock Text="&#xE921;" FontSize="16"
+                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </MenuItem.Icon>
+          </MenuItem>
+          <MenuItem Header="{DynamicResource CQuit}" Click="ConsumerQuit_Click" Style="{StaticResource ConsumerMenuItem}">
+            <MenuItem.Icon>
+              <TextBlock Text="&#xE8BB;" FontSize="16"
+                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </MenuItem.Icon>
+          </MenuItem>
+        </ContextMenu>
+      </Grid.ContextMenu>
+
+      <Border Background="{DynamicResource ConsumerSceneLightBrush}" IsHitTestVisible="False"/>
+      <Viewbox x:Name="ConsumerHaloNear" Stretch="Fill" IsHitTestVisible="False"
+               Margin="-50,-30,-50,-32" Opacity=".93">
+        <Canvas Width="1100" Height="720" ClipToBounds="True">
+          <Canvas x:Name="ConsumerNearGlow" Width="1100" Height="720" ClipToBounds="True" IsHitTestVisible="False"/>
+          <Path x:Name="ConsumerNearFringe" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Stroke="{DynamicResource ConsumerRibbonSheenBrush}" Opacity=".10"/>
+          <Path StrokeThickness="8.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".15"
+                Data="{Binding Data, ElementName=ConsumerNearShine}" Stroke="{Binding Stroke, ElementName=ConsumerNearShine}"/>
+          <Path x:Name="ConsumerNearShine" StrokeThickness="4.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Stroke="{DynamicResource ConsumerRibbonSheenBrush}" Opacity=".77"
+                Data="M 101,594 C 173,497 291,482 396,553 C 513,630 634,636 742,534 C 828,453 889,375 1006,393">
+            <Path.Effect><BlurEffect Radius="2.1" KernelType="Gaussian" RenderingBias="Performance"/></Path.Effect>
+          </Path>
+        </Canvas>
+      </Viewbox>
+      <Viewbox x:Name="ConsumerHaloFar" Stretch="Fill" IsHitTestVisible="False"
+               Margin="-56,-26,-55,-28" Opacity=".79">
+        <Canvas Width="1100" Height="720" ClipToBounds="True">
+          <Canvas x:Name="ConsumerFarGlow" Width="1100" Height="720" ClipToBounds="True" IsHitTestVisible="False"/>
+          <Path x:Name="ConsumerFarFringe" StrokeThickness="10.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Stroke="{DynamicResource ConsumerRibbonSheenBrush}" Opacity=".09"/>
+          <Path StrokeThickness="7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".12"
+                Data="{Binding Data, ElementName=ConsumerFarShine}" Stroke="{Binding Stroke, ElementName=ConsumerFarShine}"/>
+          <Path x:Name="ConsumerFarShine" StrokeThickness="3.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Stroke="{DynamicResource ConsumerRibbonSheenBrush}" Opacity=".60"
+                Data="M 147,250 C 236,268 279,91 430,88 C 561,87 638,223 769,210 C 867,201 913,124 977,119">
+            <Path.Effect><BlurEffect Radius="1.8" KernelType="Gaussian" RenderingBias="Performance"/></Path.Effect>
+          </Path>
+        </Canvas>
+      </Viewbox>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
+        <StackPanel MaxWidth="580" Margin="28,30,28,30" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+            <Border x:Name="ConsumerHero" Style="{StaticResource ConsumerGlassCard}" CornerRadius="27" Padding="0"
+                    MaxWidth="452" HorizontalAlignment="Stretch">
+              <Grid>
+                <Border x:Name="ConsumerReflection" CornerRadius="26" IsHitTestVisible="False"/>
+                <StackPanel Margin="30,25,30,27">
+                    <Grid Height="68" Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="68"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ConsumerGitHub" Grid.Column="1" Width="68" Height="68" Cursor="Hand"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                AutomationProperties.AutomationId="ConsumerGitHub"
+                                AutomationProperties.Name="{DynamicResource CGitHubLabel}"
+                                Click="ConsumerGitHub_Click">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Grid Background="Transparent">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Border x:Name="FocusMark" Width="16" Height="2" CornerRadius="1" Opacity="0"
+                                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                Background="{DynamicResource ButtonAccentBrush}" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="FocusMark" Property="Opacity" Value="1"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <Image x:Name="ConsumerGitHubIcon" Source="pack://application:,,,/OpsDock.App;component/Assets/OpsDock.Hero.png"
+                                   Width="66" Height="66" Stretch="Uniform" RenderTransformOrigin=".5,.5"/>
+                        </Button>
+                        <TextBlock x:Name="ConsumerGitHubHint" Grid.Column="2" Text="{DynamicResource CGitHubLabel}"
+                                   FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
+                                   Margin="9,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                   Opacity="0" IsHitTestVisible="False"/>
+                    </Grid>
+                    <TextBlock Text="OpsDock" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center"
+                               FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="32" FontWeight="SemiBold"/>
+                    <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" Text="{DynamicResource CHero}" Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="14" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,20"/>
+                    <Button x:Name="ConsumerShowButton" Style="{StaticResource ConsumerPrimaryAction}" MinHeight="46" Width="239" Click="ScreenView_Click"
+                            AutomationProperties.Name="{DynamicResource CShow}"
+                            AutomationProperties.AutomationId="ConsumerShowScreen">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 1,2 L 13,2 L 13,9 L 1,9 Z M 5,12 L 9,12" Width="15" Height="15"
+                                  Stretch="Uniform" Stroke="{DynamicResource ButtonAccentBrush}" StrokeThickness="1.7"
+                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,9,0"/>
+                            <TextBlock Text="{DynamicResource CShow}" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" Text="{DynamicResource COnly}" TextWrapping="Wrap" TextAlignment="Center"
+                               Foreground="{DynamicResource MutedTextBrush}" FontSize="11" Margin="0,10,0,0"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <Border HorizontalAlignment="Center" Padding="10,5" CornerRadius="10" Margin="0,14,0,0"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" Text="{DynamicResource CRightClick}" TextWrapping="Wrap" TextAlignment="Center"
+                           FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
+            </Border>
+
+            <StackPanel x:Name="ConsumerStatsBlock" Visibility="Collapsed">
+                <StackPanel.Resources>
+                    <Style x:Key="StatsSection" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+                        <Setter Property="FontSize" Value="17"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="TextWrapping" Value="Wrap"/>
+                        <Setter Property="Margin" Value="0,0,0,9"/>
+                    </Style>
+                    <Style x:Key="StatsMeta" TargetType="TextBlock">
+                        <Setter Property="FontFamily" Value="{DynamicResource ConsumerSmallFont}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="TextWrapping" Value="Wrap"/>
+                    </Style>
+                    <Style x:Key="StatsRule" TargetType="Border">
+                        <Setter Property="Height" Value="1"/>
+                        <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+                        <Setter Property="Opacity" Value=".55"/>
+                    </Style>
+                </StackPanel.Resources>
+
+                <TextBlock Text="{DynamicResource CStats}" Style="{StaticResource StatsSection}"
+                           AutomationProperties.AutomationId="ConsumerStatsOperations"/>
+                <Grid Margin="0,2,0,0" TextElement.FontFamily="{DynamicResource ConsumerSmallFont}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.30*"/><ColumnDefinition/><ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="1" Text="{DynamicResource COperations}" Style="{StaticResource StatsMeta}"
+                               VerticalAlignment="Center" Margin="0,0,8,7"/>
+                    <TextBlock Grid.Column="1" Text="{DynamicResource CMonth}" Style="{StaticResource StatsMeta}" TextAlignment="Right"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Dashboard.ConsumerStats.MonthTotal, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontSize="26" FontWeight="SemiBold" TextAlignment="Right" Margin="0,1,0,8"/>
+                    <TextBlock Grid.Column="2" Text="{DynamicResource CAll}" Style="{StaticResource StatsMeta}" TextAlignment="Right"/>
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Dashboard.ConsumerStats.AllTotal, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontSize="26" FontWeight="SemiBold" TextAlignment="Right" Margin="0,1,0,8"/>
+                    <Border Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource StatsRule}" Margin="0,0,0,4"/>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,5,8,5">
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{DynamicResource SuccessBrush}" Margin="0,0,7,0"/>
+                        <TextBlock Style="{StaticResource StatsMeta}" Text="{DynamicResource CSuccess}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Dashboard.ConsumerStats.MonthSucceeded, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                    <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding Dashboard.ConsumerStats.AllSucceeded, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,5,8,5">
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{DynamicResource DangerBrush}" Margin="0,0,7,0"/>
+                        <TextBlock Style="{StaticResource StatsMeta}" Text="{DynamicResource CFailed}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Dashboard.ConsumerStats.MonthFailed, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                    <TextBlock Grid.Row="4" Grid.Column="2" Text="{Binding Dashboard.ConsumerStats.AllFailed, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,5,8,5">
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{DynamicResource SecondaryTextBrush}" Margin="0,0,7,0"/>
+                        <TextBlock Style="{StaticResource StatsMeta}" Text="{DynamicResource CUnknown}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding Dashboard.ConsumerStats.MonthUnknown, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                    <TextBlock Grid.Row="5" Grid.Column="2" Text="{Binding Dashboard.ConsumerStats.AllUnknown, FallbackValue=—}"
+                               Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" TextAlignment="Right" Margin="0,4"/>
+                </Grid>
+                <TextBlock Style="{StaticResource StatsMeta}" Text="{DynamicResource CUnknownHint}" FontSize="11" Margin="0,5,0,0"/>
+
+                <Border Style="{StaticResource StatsRule}" Margin="0,16,0,14"/>
+                <TextBlock Text="{DynamicResource CTop}" Style="{StaticResource StatsSection}"
+                           AutomationProperties.AutomationId="ConsumerStatsTop"/>
+                <ItemsControl x:Name="ConsumerTopOperations" ItemsSource="{Binding Dashboard.ConsumerStats.Top}">
+                    <ItemsControl.ItemTemplate><DataTemplate>
+                        <Grid Margin="0,4,0,7" TextElement.FontFamily="{DynamicResource ConsumerSmallFont}">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{Binding FriendlyName}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                <TextBlock Text="{Binding Command, StringFormat=({0})}" Style="{StaticResource StatsMeta}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding Count}" Foreground="{DynamicResource PrimaryTextBrush}"
+                                       FontSize="15" VerticalAlignment="Center" FontWeight="SemiBold" Margin="12,0,0,0"/>
+                        </Grid>
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{DynamicResource CTopEmpty}">
+                    <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource StatsMeta}">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=ConsumerTopOperations}" Value="False">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger></Style.Triggers>
+                    </Style></TextBlock.Style>
+                </TextBlock>
+
+                <Border Style="{StaticResource StatsRule}" Margin="0,16,0,14"/>
+                <TextBlock Text="{DynamicResource CPlan}" Style="{StaticResource StatsSection}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,12,0">
+                        <TextBlock x:Name="ConsumerFreePlanDetails" Style="{StaticResource StatsMeta}" Margin="0,1,0,4">
+                            <Run Text="Free" Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold"/><Run Text=" · "/><Run Text="{DynamicResource CFreePlanLimit}"/>
+                        </TextBlock>
+                        <TextBlock x:Name="ConsumerProPlanDetails" Style="{StaticResource StatsMeta}">
+                            <Run Text="Pro" Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold"/><Run Text=" · "/><Run Text="{DynamicResource CProPlanLimit}"/>
+                        </TextBlock>
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="{DynamicResource CUsageAccount}" Style="{StaticResource QuietButtonStyle}"
+                            AutomationProperties.AutomationId="ConsumerOpenCommanderAccount"
+                            Click="ConsumerUsagePage_Click" VerticalAlignment="Top" Padding="10,5"/>
+                </Grid>
+
+                <Border Style="{StaticResource StatsRule}" Margin="0,16,0,14"/>
+                <TextBlock Text="{DynamicResource CShows}" Style="{StaticResource StatsSection}"
+                           AutomationProperties.AutomationId="ConsumerStatsShares"/>
+                <UniformGrid Columns="3" Margin="0,1,0,5" TextElement.FontFamily="{DynamicResource ConsumerSmallFont}">
+                    <StackPanel Margin="0,0,10,0">
+                        <TextBlock Text="{DynamicResource CCount}" Style="{StaticResource StatsMeta}"/>
+                        <TextBlock x:Name="ConsumerShowsText" Text="0" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="21"
+                                   FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,0">
+                        <TextBlock Text="{DynamicResource CDuration}" Style="{StaticResource StatsMeta}"/>
+                        <TextBlock x:Name="ConsumerDurationText" Text="—" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="15"
+                                   FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,0">
+                        <TextBlock Text="{DynamicResource CLast}" Style="{StaticResource StatsMeta}"/>
+                        <TextBlock x:Name="ConsumerLastText" Text="—" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="15"
+                                   FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </UniformGrid>
+                <TextBlock Text="{DynamicResource CPrivacy}" Style="{StaticResource StatsMeta}" FontSize="11" Margin="0,5,0,0"/>
+            </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+    <Grid x:Name="ConsumerIntro" Visibility="Collapsed" Background="{DynamicResource AppBackgroundBrush}"
+          TextElement.FontFamily="Segoe UI Variable Text, Segoe UI">
+      <StackPanel x:Name="ConsumerIntroStartPanel" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" Margin="26">
+        <Button x:Name="ConsumerStartCommander" AutomationProperties.AutomationId="ConsumerStartCommander"
+                Click="ConsumerStartCommander_Click" IsEnabled="False" Visibility="Hidden"
+                Content="{DynamicResource CEnableCommander}" Style="{StaticResource QuietButtonStyle}"
+                MinWidth="254" MinHeight="52" Padding="24,12" FontSize="14" FontWeight="SemiBold"/>
+        <TextBlock x:Name="ConsumerCommanderStatus" AutomationProperties.LiveSetting="Polite"
+                   FontFamily="{DynamicResource ConsumerSmallFont}" FontSize="12"
+                   Foreground="{DynamicResource SecondaryTextBrush}" TextAlignment="Center"
+                   Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+      </StackPanel>
+      <StackPanel x:Name="ConsumerIntroVerifyPanel" Visibility="Collapsed" MaxWidth="375"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="26">
+        <TextBlock Text="{DynamicResource CVerifyDevice}" TextAlignment="Center" TextWrapping="Wrap" FontSize="26"
+                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
+        <TextBlock Text="{DynamicResource CVerifyInstruction}" TextAlignment="Center" TextWrapping="Wrap" FontSize="14"
+                   Margin="0,10,0,0" FontFamily="{DynamicResource ConsumerSmallFont}" Foreground="{DynamicResource SecondaryTextBrush}"/>
+        <TextBlock x:Name="ConsumerVerifyCode" TextAlignment="Center" FontFamily="Consolas" FontSize="26"
+                   Margin="0,16,0,0" Foreground="{DynamicResource AccentBrush}"/>
+        <TextBlock Text="{DynamicResource CVerifyWait}" TextAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                   Margin="0,20,0,0" FontFamily="{DynamicResource ConsumerSmallFont}" Foreground="{DynamicResource SecondaryTextBrush}"/>
+      </StackPanel>
+    </Grid>
     </Grid>
 </Window>

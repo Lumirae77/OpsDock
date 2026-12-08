@@ -19,6 +19,7 @@ public partial class ShellWindow
     private void OpenLocalActions_Click(object sender, RoutedEventArgs e)
     {
         if(_pultStatus is {} shown){shown.Activate();return;}
+        if (ConsumerBuild.Enabled) return;
         bool dev=Environment.GetEnvironmentVariable("OPSDOCK_SHOW_INPUT_LAB")=="1";
         var body=PultOverview.Build(DataContext,ViewingProtection.Describe(),dev,OpenInputLab,out var viewing);
         var scroll=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
@@ -40,6 +41,52 @@ public partial class ShellWindow
         popup.Activated+=(_,_)=>{viewing.Text=ViewingProtection.Describe();RefreshLastAction();};
         popup.Closed+=(_,_)=>{summaryTimer.Stop();_pultStatus=null;};
         summaryTimer.Start();
+        popup.Show();
+    }
+
+    private void OpenConsumerPult()
+    {
+        if (System.Windows.Application.Current is not App app) return;
+        var body = new StackPanel { Margin = new Thickness(24) };
+        body.Children.Add(new TextBlock
+        {
+            Text = "Пульт ПК", FontSize = 24, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0,0,0,10)
+        });
+        var help = new TextBlock
+        {
+            Text = "Разреши управление только на время задачи. Просмотр экрана сам по себе не даёт прав на управление.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,16)
+        };
+        body.Children.Add(help);
+        var status = new TextBlock { Text = "Управление выключено.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,10) };
+        body.Children.Add(status);
+        var toggle = new WpfButton { Content = "Разрешить управление", Padding = new Thickness(12,8,12,8) };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(toggle, "ConsumerPultToggle");
+        body.Children.Add(toggle);
+        var popup = new Window
+        {
+            Owner = this, Title = "OpsDock | Пульт ПК", Width = 430, MinWidth = 350,
+            SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = body
+        };
+        popup.SetResourceReference(BackgroundProperty, "AppBackgroundBrush");
+        popup.SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        _pultStatus = popup;
+        toggle.Click += (_, _) =>
+        {
+            bool next = !app.ConsumerPultEnabled;
+            if (!app.SetConsumerPult(next))
+            {
+                status.Text = "Не удалось запустить управление.";
+                return;
+            }
+            status.Text = next
+                ? "Управление разрешено с этого компьютера. Закрой окно или нажми «Остановить», чтобы отключить."
+                : "Управление выключено.";
+            toggle.Content = next ? "Остановить управление" : "Разрешить управление";
+        };
+        popup.Closed += (_, _) => { app.SetConsumerPult(false); _pultStatus = null; };
         popup.Show();
     }
 

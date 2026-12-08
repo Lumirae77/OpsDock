@@ -37,7 +37,7 @@ public sealed class WindowsAutostartRegistry : IAutostartRegistry
 
 public sealed class AutostartService(IAutostartRegistry registry, string executablePath)
 {
-    public const string ValueName = "OpsDock";
+    public const string ValueName = "OpsDock ScreenView";
 
     private readonly string _command = $"\"{Path.GetFullPath(executablePath)}\"";
 

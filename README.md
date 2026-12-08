@@ -1,22 +1,25 @@
-# OpsDock RC6 Complete r3
+# OpsDock 2.0.1 Consumer RC
 
-OpsDock is a Windows desktop companion to Desktop Commander. It brings app and window controls, diagnostics and the PC Remote panel together.
+OpsDock — неофициальное приложение для Windows, которое объединяет показ выбранного окна и управление через Desktop Commander. Показ сам по себе не даёт разрешения на действия.
 
-## Run on Windows
+## Установка
 
-Extract the complete package, including the voice folder, to a directory of your choice. Run OpsDock.App.exe. Start your existing Desktop Commander connection; PC Remote is available without a second setup step. Supported actions require an authorized local connection.
+Для показа экрана нужен Node.js, установленный в Program Files. Установщик OpsDock не устанавливает Node.js.
 
-Quick media actions can avoid screen capture where supported. Visual actions use a fresh, in-memory display frame and check the target and the result. The app can route routine work away from fullscreen Thorium on the primary display. App hints are local and version-specific; this release does not claim that hints speed up every command.
+1. Скачайте OpsDock-Setup.exe и при необходимости сверьте SHA-256 по SHA256SUMS.txt.
+2. Запустите установщик, затем откройте OpsDock из меню «Пуск». Установка выполняется для текущего пользователя.
+3. Подключите Desktop Commander. Если приложение покажет инструкцию для первого входа, подтвердите подключение в браузере.
+4. В «Показе экрана» нажмите «Выбрать источник». Для действий включите «Разрешить управление ПК» отдельно. «Остановить показ» прекращает показ и отзывает разрешение.
 
-## Build from source
+## Что нового
+- Показ и разрешение на управление в одном интерфейсе.
+- Кадры передаются по запросу; режим оптимизации захвата доступен в настройках на поддерживаемой Windows.
+- Темы, акценты, языки и статистика операций в потребительском интерфейсе.
 
-On Windows with the .NET SDK specified in global.json:
+## Что проверено
+- Чистая установка, наличие ярлыка, запуск окна и удаление в Windows Sandbox.
+- На Windows 11 и в ChatGPT Free: получение кадров и прокрутка выбранного окна через Desktop Commander, без Computer Use.
+- Отключение управления оставляет показ доступным; остановка прекращает отдачу кадров и отключает команды.
+- ChatGPT Go и запуск на более старой Windows отдельно не проверялись. Полная совместимость всех действий не заявляется.
 
-    dotnet build OpsDock.sln -c Release
-    dotnet test OpsDock.sln -c Release
-    dotnet publish src/OpsDock.App/OpsDock.App.csproj -c Release
-    dotnet publish VoiceActions/Bridge/Bridge.csproj -c Release
-
-Keep the published bridge files in the portable app's voice folder. The compact screen capture buffer does not write image files. Do not include local configuration, logs, screenshots or app hints when reporting issues.
-
-Check SHA256SUMS.txt against the portable files before use.
+OpsDock — независимый проект, не официальный продукт Desktop Commander или OpenAI. Лицензия Desktop Commander включена в пакет.

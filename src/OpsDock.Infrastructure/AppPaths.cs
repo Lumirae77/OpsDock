@@ -10,7 +10,7 @@ public static class AppPaths
         {
             var overridePath = Environment.GetEnvironmentVariable(DataHomeEnvironmentVariable);
             return string.IsNullOrWhiteSpace(overridePath)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpsDockV2-ComputerControl-RC5")
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpsDockV2-ScreenView")
                 : Path.GetFullPath(overridePath);
         }
     }

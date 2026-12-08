@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="..\..\ScreenView\Capture\Capture.csproj" />
+    <ProjectReference Include="..\..\ScreenView\Session\Session.csproj" />
     <ProjectReference Include="..\OpsDock.Core\OpsDock.Core.csproj" /><ProjectReference Include="..\..\WindowActions\Wpf\Wpf.csproj" /><ProjectReference Include="..\..\VoiceActions\Windows\Windows.csproj" /><ProjectReference Include="..\..\WindowsShell\Windows\Windows.csproj" />
     <ProjectReference Include="..\OpsDock.Storage\OpsDock.Storage.csproj" />
     <ProjectReference Include="..\OpsDock.AgentBridge\OpsDock.AgentBridge.csproj" />
@@ -11,11 +13,43 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.4" />
     <Resource Include="..\..\OpsDock.png" Link="Assets\OpsDock.png" />
+    <Resource Include="..\..\OpsDock.Hero.png" Link="Assets\OpsDock.Hero.png" />
+    <Resource Include="..\..\OpsDock.Taskbar.ico" Link="Assets\OpsDock.Taskbar.ico" />
+    <EmbeddedResource Include="..\..\OpsDock.Tray.png" LogicalName="OpsDock.App.TrayOriginal.png" />
+    <Resource Include="Assets\Fonts\Nunito-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Nunito-SemiBold.ttf" />
+    <EmbeddedResource Include="Assets\ConsumerLocalization.tsv" LogicalName="OpsDock.App.ConsumerLocalization.tsv" />
+    <None Update="Assets\Fonts\Nunito-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="..\..\packaging\GlassOrbit.cs" Link="Brand\GlassOrbit.cs" />
+    <Compile Include="..\..\ScreenView\Receiver\FrameTool.cs" Link="ScreenViewTransport\FrameTool.cs" />
+    <Compile Include="..\..\ScreenView\Receiver\LoopbackFrameHost.cs" Link="ScreenViewTransport\LoopbackFrameHost.cs" />
+    <Compile Include="..\..\ScreenView\Receiver\LoopbackFrameCheck.cs" Link="ScreenViewTransport\LoopbackFrameCheck.cs" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(OpsDockConsumer)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPSDOCK_CONSUMER</DefineConstants>
+    <ApplicationIcon>..\..\OpsDock.Taskbar.ico</ApplicationIcon>
+    <InformationalVersion>2.0.1-consumer-rc</InformationalVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(OpsDockVideoTrial)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPSDOCK_VIDEO_TRIAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OpsDockVideoTrial)' == 'true'">
+    <Compile Include="..\..\ScreenView\VideoPrototype\RecentVideoFrames.cs" Link="VideoTrial\RecentVideoFrames.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(OpsDockConsumerValidation)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPSDOCK_CONSUMER_VALIDATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OpsDockBridgeInventorySha256)' != ''">
+    <AssemblyMetadata Include="OpsDockBridgeInventorySha256" Value="$(OpsDockBridgeInventorySha256)" />
   </ItemGroup>
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(OpsDockModernCapture)' != 'true'">net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework Condition="'$(OpsDockModernCapture)' == 'true'">net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -23,12 +57,13 @@
     <Version>2.0.1</Version>
     <AssemblyVersion>2.0.1.0</AssemblyVersion>
     <FileVersion>2.0.1.0</FileVersion>
-    <InformationalVersion>2.0.1-pult-rc.6</InformationalVersion>
+    <InformationalVersion Condition="'$(OpsDockConsumer)' != 'true'">2.0.1-rc6-screenview</InformationalVersion>
     <Title>OpsDock</Title>
     <Product>OpsDock</Product>
     <Company>Independent user project</Company>
     <Description>Unofficial local control and diagnostics panel for Desktop Commander Remote.</Description>
-    <!-- This is a WPF startup: manifest configures DPI before the WPF HWND; WinForms here is used only for the tray. --><NoWarn>$(NoWarn);WFO0003</NoWarn><ApplicationManifest>CursorPreview.manifest</ApplicationManifest><ApplicationIcon>..\..\OpsDock.ico</ApplicationIcon>
+    <!-- This is a WPF startup: manifest configures DPI before the WPF HWND; WinForms here is used only for the tray. --><NoWarn>$(NoWarn);WFO0003</NoWarn><ApplicationManifest>CursorPreview.manifest</ApplicationManifest><ApplicationIcon Condition="'$(ApplicationIcon)' == ''">..\..\OpsDock.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <ItemGroup><InternalsVisibleTo Include="OpsDock.App.Tests" /></ItemGroup>
 </Project>

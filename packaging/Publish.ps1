@@ -30,6 +30,12 @@ function Invoke-OpsDockPublish {
     $compression = if ($SelfContained) { 'true' } else { 'false' }
     & $dotnetCommand publish $project --configuration Release --runtime $Runtime --self-contained $SelfContained --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for profile '$Profile' (exit $LASTEXITCODE)." }
+    $receiverProject = Join-Path $repoRoot 'ScreenView\Receiver\Receiver.csproj'
+    $receiverOutput = Join-Path $output 'Receiver'
+    & $dotnetCommand publish $receiverProject --configuration Release --runtime $Runtime --self-contained $SelfContained --output $receiverOutput -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $receiverOutput 'OpsDock.ScreenReceiver.exe') -PathType Leaf)) {
+        throw "Screen receiver was not published for '$Profile'."
+    }
     $files = Get-ChildItem $output -File -Recurse
     $bytes = ($files | Measure-Object -Property Length -Sum).Sum
     [pscustomobject]@{ Profile=$Profile; Output=$output; FileCount=$files.Count; SizeBytes=[long]$bytes; SizeMiB=[math]::Round($bytes / 1MB, 1); SelfContained=$SelfContained }

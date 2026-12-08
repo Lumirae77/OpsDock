@@ -1,0 +1,118 @@
+<Window x:Class="OpsDock.App.ScreenViewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        FontFamily="Segoe UI Variable Text, Segoe UI" Title="OpsDock | Показ экрана"
+        Width="640" Height="525" MinWidth="475" MinHeight="460"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="True" ShowActivated="False">
+    <Grid x:Name="ScreenBackdrop" ClipToBounds="True">
+        <Border x:Name="ScreenGlassCard" Margin="18" CornerRadius="24" BorderThickness="1"
+                Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <Grid>
+            <Border x:Name="ScreenReflection" CornerRadius="24" IsHitTestVisible="False"/>
+            <Grid Margin="20">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel x:Name="ScreenHeaderSlot">
+                  <StackPanel x:Name="ScreenLegacyHeader">
+                    <TextBlock x:Name="ScreenHeading" Text="Показ экрана" FontFamily="Segoe UI Variable Display, Segoe UI"
+                               FontSize="26" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="PickInstructions" Text="Выбери окно или экран в панели Windows."
+                               Margin="0,6,0,0" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </StackPanel>
+                <WrapPanel x:Name="ScreenActions" Grid.Row="1" Margin="0,16,0,12">
+                    <Button x:Name="Pick" AutomationProperties.AutomationId="ConsumerPickSource" Content="Выбрать источник"
+                            Style="{StaticResource QuietButtonStyle}" Click="Pick_Click" Padding="14,8" Margin="0,0,8,4"/>
+                    <Button x:Name="Start" Content="Начать" Click="Start_Click" IsEnabled="False" Padding="14,8" Margin="0,0,8,4"/>
+                    <Button x:Name="AllowWindowControl" Content="Разрешить управление ПК" Visibility="Collapsed"
+                            Style="{StaticResource QuietButtonStyle}" IsEnabled="False" ToolTip="Управление недоступно в этой сборке."
+                            ToolTipService.ShowOnDisabled="True" Click="AllowWindowControl_Click" Padding="14,8" Margin="0,0,8,4"/>
+                    <Button x:Name="StopButton" Content="Стоп" Click="Stop_Click" IsEnabled="False" Padding="14,8" Margin="0,0,8,4"
+                            Foreground="{DynamicResource DangerBrush}" Style="{StaticResource QuietButtonStyle}"/>
+                </WrapPanel>
+                <Border Grid.Row="2" x:Name="ScreenPreviewCard" Background="{DynamicResource AppBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="17" Padding="8">
+                    <Grid ClipToBounds="True">
+                        <Image x:Name="Preview" Stretch="Uniform" IsHitTestVisible="False"/>
+                        <StackPanel x:Name="ScreenEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="310" Margin="12" IsHitTestVisible="False">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Source, ElementName=Preview}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Path Data="M 1,2 L 13,2 L 13,9 L 1,9 Z M 5,12 L 9,12" Width="29" Height="29" Stretch="Uniform"
+                                  HorizontalAlignment="Center" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2"
+                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <TextBlock x:Name="ScreenEmptyText" Text="Здесь появится предпросмотр"
+                                       Margin="0,10,0,0" Foreground="{DynamicResource MutedTextBrush}"
+                                       TextWrapping="Wrap" TextAlignment="Center"/>
+                        </StackPanel>
+                        <Border x:Name="ScreenBridgeVerifyPanel" Visibility="Collapsed"
+                                AutomationProperties.AutomationId="ConsumerScreenVerifyPanel"
+                                Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="13" Padding="16">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          VerticalAlignment="Center" CanContentScroll="False">
+                            <StackPanel HorizontalAlignment="Center" MaxWidth="395"
+                                        TextElement.FontFamily="{DynamicResource ConsumerSmallFont}">
+                                <TextBlock Text="{DynamicResource CVerifyDevice}" TextAlignment="Center" TextWrapping="Wrap" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="ScreenBridgeVerifyInstruction" TextAlignment="Center" TextWrapping="Wrap"
+                                           Margin="0,8,0,0" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock x:Name="ScreenBridgeVerifyCode" TextAlignment="Center" FontFamily="Consolas"
+                                           Margin="0,8,0,0" FontSize="23" Foreground="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                                <TextBlock Text="{DynamicResource CVerifyWait}" TextAlignment="Center" TextWrapping="Wrap"
+                                           Margin="0,9,0,0" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                            </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Row="3" Margin="0,11,0,0">
+                    <TextBlock x:Name="ViewStatus" Text="Источник не выбран." Foreground="{DynamicResource PrimaryTextBrush}"
+                               FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="BoundClickNotice" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12"
+                               AutomationProperties.AutomationId="BoundClickNotice" AutomationProperties.LiveSetting="Polite"
+                               Foreground="{DynamicResource SecondaryTextBrush}"/>
+                    <TextBlock x:Name="BoundClickCourier" Visibility="Collapsed" FontFamily="Consolas" TextWrapping="Wrap" FontSize="10"
+                               AutomationProperties.AutomationId="BoundClickCourier" Foreground="{DynamicResource MutedTextBrush}"/>
+                    <TextBlock x:Name="BoundTypingCourier" FontFamily="Consolas" TextWrapping="Wrap" FontSize="10"
+                               AutomationProperties.AutomationId="BoundTypingCourier" Foreground="{DynamicResource MutedTextBrush}"
+                               IsHitTestVisible="False"/>
+                    <TextBlock x:Name="RelayStatus" Text=""
+                               Margin="0,5,0,0" Foreground="{DynamicResource SecondaryTextBrush}"
+                               FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+                <StackPanel x:Name="ScreenBridgeConsoleControls" Grid.Row="4" Visibility="Collapsed" Margin="0,2,0,0">
+                    <Button x:Name="ScreenBridgeConsoleToggle" AutomationProperties.AutomationId="ConsumerScreenConsoleToggle"
+                            Click="ScreenBridgeConsoleToggle_Click" Style="{StaticResource QuietButtonStyle}"
+                            HorizontalAlignment="Left" MinHeight="27" Padding="6,3"/>
+                    <Border x:Name="ScreenBridgeConsolePanel" Visibility="Collapsed" Margin="0,3,0,0"
+                            AutomationProperties.AutomationId="ConsumerScreenConsolePanel" Background="{DynamicResource AppBackgroundBrush}"
+                            CornerRadius="9" Padding="8,4">
+                        <ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="ScreenBridgeConsoleText" TextWrapping="Wrap"
+                                       FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+                <WrapPanel x:Name="LegacyScreenFooter" Grid.Row="4">
+                    <Button x:Name="FrameNow" Content="Кадр сейчас" Click="FrameNow_Click" IsEnabled="False" Padding="10,5" Margin="0,4,6,0"/>
+                    <Button x:Name="Receiver" Content="Открыть локальный получатель" Click="Receiver_Click" IsEnabled="False" Padding="10,5" Margin="0,4,6,0"/>
+                    <Button x:Name="ShareWithAssistant" Content="Показать ассистенту" Visibility="Collapsed"
+                            Click="ShareWithAssistant_Click" IsEnabled="False" Padding="10,5" Margin="0,4,6,0"/>
+                    <Button x:Name="CheckRelay" Content="Проверить канал" Click="CheckRelay_Click"
+                            ToolTip="Проверяет локальный канал на тестовых данных и не включает показ."
+                            Padding="10,5" Margin="0,4,6,0"/>
+                </WrapPanel>
+            </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

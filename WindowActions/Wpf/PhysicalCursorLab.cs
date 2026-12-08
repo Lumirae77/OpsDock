@@ -36,6 +36,8 @@ public sealed class PhysicalCursorLab : Window
     public event Action<bool,bool>? Completed;
     public PhysicalCursorLab()
     {
+        System.Windows.Automation.AutomationProperties.SetAutomationId(allow,"AllowPhysicalClick");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(text,"PhysicalClickStatus");
         Title="OpsDock | Физический клик в своём окне";Width=560;Height=435;ResizeMode=ResizeMode.NoResize;
         for(int i=0;i<4;i++)root.RowDefinitions.Add(new RowDefinition{Height=i==1?new GridLength(1,GridUnitType.Star):GridLength.Auto});
         canvas.Child=counter;Grid.SetRow(canvas,1);Grid.SetRow(text,2);Grid.SetRow(snapshot,3);
@@ -153,7 +155,8 @@ public sealed class PhysicalCursorLab : Window
             bool restore=CursorGuard.CanRestore(frame,live,original,cursor.Pixel,target,true,Hit(allow,original,live),
                 N.Stamp(out var t)&&t==upStamp,N.ButtonsUp()) && N.GetCursorPos(out cursor) && cursor.Pixel==target &&
                 Same(out live) && Hit(allow,original,live)&&Hit(canvas,target,live) &&
-                N.Stamp(out t)&&t==upStamp && N.SetCursorPos(original.X,original.Y);
+                N.Stamp(out t)&&t==upStamp && N.SetCursorPos(original.X,original.Y) &&
+                N.GetCursorPos(out var end)&&end.Pixel==original;
             Finish(restore?"Клик подтверждён. Курсор возвращён.":"Клик подтверждён. Курсор оставлен без возврата.",restore);
         }
         else if(Stopwatch.GetElapsedTime(pressed)>TimeSpan.FromMilliseconds(650))

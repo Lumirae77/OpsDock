@@ -34,9 +34,9 @@
 
             <Style TargetType="{x:Type Button}">
                 <Setter Property="Template" Value="{StaticResource ButtonControlTemplate}" />
-                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ButtonAccentBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ButtonAccentBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="14,8" />
                 <Setter Property="MinHeight" Value="34" />

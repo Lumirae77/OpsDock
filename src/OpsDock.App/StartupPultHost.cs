@@ -42,7 +42,10 @@ internal sealed class StartupPultHost : IDisposable
     private readonly ExecutionTrace log=new(global::OpsDock.Infrastructure.AppPaths.RootDirectory);
     private readonly System.Windows.Threading.DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(850)};
     private Flow? current;
-    private readonly long bootTime=new DateTimeOffset(Process.GetCurrentProcess().StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+    // Old requests must not run when the host resumes after screen viewing.
+    private readonly long bootTime=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+1;
+    internal bool CanSuspend=>!busy&&current is null;
+    internal bool IsBusy=>busy;
     private bool busy;
     private readonly FileSystemWatcher? inbox;
     private int wakeQueued;
@@ -259,7 +262,11 @@ internal sealed class StartupPultHost : IDisposable
         var adapter=new ScopedWindowsInput(vt,monitor,()=>Safe(f,r));
         long input=Stopwatch.GetTimestamp();
         bool pointer=a is VisualGesture.Move or VisualGesture.Click or VisualGesture.Scroll or VisualGesture.Drag;
-        f.Cursor.Before(pointer);
+        if(!f.Cursor.Before(pointer))
+        {
+            string cursor=End();
+            return ("cancelled",new("user_input_interrupted_gesture",cursor_state:cursor));
+        }
         var outcome=await Task.Run(()=>new VisualGestureRunner(adapter).Run(a,monitor,vt));
         f.Cursor.After(pointer,adapter.LastPointer);
         log.Add(r,TracePhase.Input,outcome==GestureOutcome.DispatchedUnverified?TraceResult.Ok:TraceResult.Unverified,input);

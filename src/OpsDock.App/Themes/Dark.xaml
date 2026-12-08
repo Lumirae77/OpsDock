@@ -20,6 +20,7 @@
     <SolidColorBrush x:Key="SelectionBrush" Color="#315675" />
     <SolidColorBrush x:Key="ProgressTrackBrush" Color="#27394B" />
     <SolidColorBrush x:Key="AccentBrush" Color="#38BDF8" />
+    <SolidColorBrush x:Key="ButtonAccentBrush" Color="#38BDF8" />
     <SolidColorBrush x:Key="AccentForegroundBrush" Color="#0B1420" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80" />
     <SolidColorBrush x:Key="SuccessBackgroundBrush" Color="#173B30" />

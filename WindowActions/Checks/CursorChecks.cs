@@ -30,6 +30,26 @@ internal static class CursorChecks
         Check(!Restore(f,p,verified:false)&&!Restore(f,p,hit:false),"no restore after unverified click/anchor");
         Check(!Restore(f,p,input:false)&&!Restore(f,anchor)&&!Restore(f,p,up:false),"no restore on user motion/input");
         Check(!Restore(f with {Dpi=192},p)&&!Restore(f with {Monitor=67},p),"no restore after DPI or monitor change");
+        var shortGlide = CursorGlide.TimedPlan(new(2, 1), new(17, 1));
+        var longGlide = CursorGlide.TimedPlan(new(-1920, 100), new(800, 700));
+        Check(shortGlide[^1].Point == new FramePoint(17, 1) &&
+            longGlide[^1].Point == new FramePoint(800, 700), "adaptive glide reaches exact target");
+        Check(shortGlide.Length < longGlide.Length &&
+            shortGlide[^1].OffsetMilliseconds < longGlide[^1].OffsetMilliseconds &&
+            longGlide[^1].OffsetMilliseconds <= 293 &&
+            shortGlide[^1].OffsetMilliseconds <= 70, "long travel gets more easing time without slowing short movement");
+        Check(longGlide.Zip(longGlide.Skip(1)).All(pair =>
+            pair.First.OffsetMilliseconds < pair.Second.OffsetMilliseconds &&
+            pair.First.Point.X <= pair.Second.Point.X && pair.First.Point.Y <= pair.Second.Point.Y &&
+            pair.First.Point != pair.Second.Point), "scheduled motion is monotone and skips duplicate pixels");
+        var centralSteps = longGlide.Where(step => step.OffsetMilliseconds is >= 65 and <= 225).ToArray();
+        Check(centralSteps.Length >= 22 && centralSteps.Zip(centralSteps.Skip(1)).All(pair =>
+            pair.Second.OffsetMilliseconds - pair.First.OffsetMilliseconds <= 7),
+            "long travel schedules evenly spaced dense motion instead of coarse stutters");
+        var firstStep = CursorGlide.At(new(0, 0), new(1000, 0), 1, 24).X;
+        var midStep = CursorGlide.At(new(0, 0), new(1000, 0), 13, 24).X -
+            CursorGlide.At(new(0, 0), new(1000, 0), 12, 24).X;
+        Check(firstStep < 2 && midStep > firstStep, "minimum-jerk path gently accelerates from rest");
         Console.WriteLine($"CURSOR_PASS {count}");return count;
     }
 }

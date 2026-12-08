@@ -1,4 +1,4 @@
-﻿#define AppName "OpsDock"
+#define AppName "OpsDock"
 #define AppVersion "2.0.1"
 #define AppPublisher "Independent user project"
 #define AppExeName "OpsDock.App.exe"
@@ -44,6 +44,7 @@ Name: "disablelegacy"; Description: "Отключить автозапуск Ops
 
 [Files]
 Source: "..\artifacts\publish\self-contained\OpsDock.App.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\artifacts\publish\self-contained\Receiver\OpsDock.ScreenReceiver.exe"; DestDir: "{app}\Receiver"; Flags: ignoreversion
 Source: "..\OpsDock.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\docs"; DestName: "README.md"; Flags: ignoreversion
 Source: "..\docs\ARCHITECTURE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -51,8 +52,8 @@ Source: "..\docs\DATA-MIGRATION.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\INSTALLATION.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\OpsDock"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\OpsDock.ico"; WorkingDir: "{app}"
-Name: "{autodesktop}\OpsDock"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\OpsDock.ico"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\OpsDock"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+Name: "{autodesktop}\OpsDock"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Запустить OpsDock"; Flags: nowait postinstall skipifsilent

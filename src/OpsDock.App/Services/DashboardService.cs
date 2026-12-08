@@ -12,7 +12,8 @@ public sealed class DashboardService(
     UsageAggregator usageAggregator,
     IOperationRepository operationRepository,
     PopularToolsService popularToolsService,
-    ActivityTimelineService timelineService) : IDashboardService
+    ActivityTimelineService timelineService,
+    ConsumerUsageService? consumerUsage = null) : IDashboardService
 {
     private UsageSnapshot? _previousUsage;
 
@@ -34,8 +35,10 @@ public sealed class DashboardService(
         var timeline = await timelineService.GetTimelineAsync(
             firstDayUtc, capturedAt, TimelineGranularity.Day, cancellationToken).ConfigureAwait(false);
 
+        var local = ConsumerBuild.Enabled && consumerUsage is not null
+            ? await consumerUsage.ReadAsync(capturedAt, cancellationToken).ConfigureAwait(false) : null;
         return new DashboardSnapshot(agentStatus, usage.IsAvailable ? usage : null,
-            recentPage.Items, popularTools, timeline, capturedAt);
+            recentPage.Items, popularTools, timeline, capturedAt, local);
     }
 
     public Task<AgentCommandResult> StartAsync(CancellationToken cancellationToken = default) =>

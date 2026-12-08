@@ -10,7 +10,8 @@ public sealed record DashboardSnapshot(
     IReadOnlyList<OperationRecord> RecentOperations,
     IReadOnlyList<ToolUsageSummary> PopularTools,
     IReadOnlyList<TimelineBucket> Timeline,
-    DateTimeOffset CapturedAt);
+    DateTimeOffset CapturedAt,
+    ConsumerOperationStats? ConsumerStats = null);
 
 public interface IDashboardService
 {

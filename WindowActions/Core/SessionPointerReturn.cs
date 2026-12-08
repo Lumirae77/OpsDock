@@ -5,6 +5,7 @@ public sealed class SessionPointerReturn
     private FramePoint? original,expected;
     private uint inputStamp;
     private bool abandoned;
+    public bool CanContinue => !abandoned;
     public void Begin(FramePoint point,uint stamp,bool pointer)
     {
         if(abandoned)return;

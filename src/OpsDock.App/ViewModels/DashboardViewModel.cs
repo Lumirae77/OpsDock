@@ -19,6 +19,7 @@ public sealed class DashboardViewModel : ObservableObject
     private string _totalSessionsText = "Недоступно";
     private string _agentStatusText = "Состояние неизвестно";
     private DateTimeOffset? _lastUpdated;
+    private ConsumerOperationStats? _consumerStats;
 
     public DashboardViewModel(IDashboardService service)
     {
@@ -59,6 +60,8 @@ public sealed class DashboardViewModel : ObservableObject
     public string FailedOperationsText { get => _failedOperationsText; private set => SetProperty(ref _failedOperationsText, value); }
     public string TotalSessionsText { get => _totalSessionsText; private set => SetProperty(ref _totalSessionsText, value); }
     public DateTimeOffset? LastUpdated { get => _lastUpdated; private set => SetProperty(ref _lastUpdated, value); }
+
+    public ConsumerOperationStats? ConsumerStats { get => _consumerStats; private set => SetProperty(ref _consumerStats, value); }
 
     public ObservableCollection<OperationRecord> RecentOperations { get; } = [];
     public ObservableCollection<PopularToolViewModel> PopularTools { get; } = [];
@@ -124,6 +127,7 @@ public sealed class DashboardViewModel : ObservableObject
     private void ApplySnapshot(DashboardSnapshot snapshot)
     {
         AgentStatus = snapshot.AgentStatus;
+        ConsumerStats = snapshot.ConsumerStats;
         TotalOperationsText = Format(snapshot.Usage?.TotalToolCalls);
         SuccessfulOperationsText = Format(snapshot.Usage?.SuccessfulCalls);
         FailedOperationsText = Format(snapshot.Usage?.FailedCalls);

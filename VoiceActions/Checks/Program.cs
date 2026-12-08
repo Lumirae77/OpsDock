@@ -20,7 +20,7 @@ var time=new FakeClock();var calc=new FakeCalc();var replay=new Replay();var r=n
 string Request(string id,string op,long expiry)=>JsonSerializer.Serialize(new{version=1,id,operation=op,expires_unix_ms=expiry});
 long now=time.GetUtcNow().ToUnixTimeMilliseconds();long valid=now+10000;
 var caps=r.Run(Request("one","bridge.capabilities",valid));
-Check(caps.status=="ok"&&caps.result!.operations!.Length==39&&JsonSerializer.Serialize(caps).Contains("\"schema\":\"opsdock.voiceactions.response.v1\""),"capabilities and fixed JSON shape");
+Check(caps.status=="ok"&&caps.result!.operations!.Length==40&&JsonSerializer.Serialize(caps).Contains("\"schema\":\"opsdock.voiceactions.response.v1\""),"capabilities and fixed JSON shape");
 Check(r.Run(Request("one","calculator.open",valid)).status=="duplicate"&&calc.Opens==0,"duplicate ID rejected across operations");
 Check(r.Run(Request("tooLate","calculator.open",now)).status=="expired"&&calc.Opens==0,"expired launch rejected");
 Check(r.Run(Request("tooFar","calculator.open",now+120001)).status=="bad_deadline","future deadline bounded");
@@ -71,6 +71,28 @@ Check(handoff.Enqueue(next)==OfferStatus.Available && handoff.Claim(next)==next,
 Check(handoff.Read("next")?.Status=="claimed","poll during action does not lose the request");
 Check(handoff.Complete(next,"cancelled",new("local_cancel")) && handoff.Read("lab")?.Status=="confirmed","independent terminal receipts");
 Check(!handoff.Complete(next,"confirmed",new("late")),"terminal receipt is immutable");
+var deadline=time.GetUtcNow().AddSeconds(10).ToUnixTimeMilliseconds();
+var scoped=Request("sequence","lab.window.sequence",deadline);
+Check(LocalControl.Submit(scoped,v,handoff).status=="needs_local_confirmation","sequence waits for a shown local request");
+var sequence=handoff.Peek()!.Value;
+Check(handoff.Claim(sequence)==sequence&&handoff.Complete(sequence,"executing",new("step_3_input")),"sequence step persisted before dispatch");
+Check(LocalControl.Submit(scoped,v,handoff) is {status:"executing",result.state:"step_3_input"}&&handoff.Peek()==null,
+    "disconnected caller recovers current step without repeating input");
+var recovered=new FileHandoff(handoffRoot,time);
+Check(recovered.Claim(sequence)==null,"host restart cannot reclaim input");
+time.Tick+=10001;
+Check(LocalControl.Submit(scoped,v,recovered) is {status:"requested_unverified",result.state:"step_3_input"}&&recovered.Peek()==null,
+    "interrupted sequence stops with its exact step after deadline");
+var later=time.GetUtcNow().AddSeconds(10).ToUnixTimeMilliseconds();
+Check(LocalControl.Submit(Request("sequence","windows.explorer.open",later),v,recovered).status=="duplicate","changed operation cannot inherit a receipt");
+Check(LocalControl.Submit(Request("sequence","bridge.result",later),v,recovered).result?.state=="step_3_input","same ID read only reconciliation");
+Check(LocalControl.Submit(Request("no-hidden-capture","desktop.screen.primary",later),v,recovered).status=="local_action_unavailable"&&recovered.Peek()==null,"unapproved monitor operation cannot leave a pending queue");
+string reviewed=Request("accepted-layout","lab.window.sequence",later);
+Check(LocalControl.Submit(reviewed,v,recovered).status=="needs_local_confirmation" && recovered.Peek() is {} one &&
+    recovered.Claim(one)==one&&recovered.Complete(one,"confirmed",new("final_step", display_verified:true)),
+    "portable command executed once");
+Check(LocalControl.Submit(reviewed,v,recovered) is {status:"confirmed",result.display_verified:true}&&recovered.Peek()==null,
+    "reconnect after lost reply reports verified result without another action");
 const string visualRequest = """{"version":1,"id":"next","operation":"desktop.screen.calculator.click","expires_unix_ms":123,"frame_id":"frame","x":10,"y":20}""";
 Check(Router.TryParse(visualRequest,out var visualParsed) && visualParsed.FrameId=="frame" && visualParsed.X==10 && visualParsed.Y==20,"visual accepts exact scoped reference");
 Check(!Router.TryParse(visualRequest.Replace("\"frame\",","\"../other\","),out _),"visual rejects path-like frame");
@@ -125,7 +147,7 @@ const string opn="""{"version":1,"id":"new","operation":"pult.session.open","exp
 Check(Router.TryParse(opn,out var openedApp)&&openedApp.App=="thorium"&&openedApp.Monitor=="secondary","ordinary startup accepts one allowed application and display");
 Check(!Router.TryParse(opn.Replace("thorium","cmd.exe"),out _),"ordinary startup rejects arbitrary executable");
 const string verify="""{"version":1,"id":"new","operation":"pult.session.verify","expires_unix_ms":123,"session":"known","frame_id":"seen","verification":"confirmed"}""";
-Check(Router.TryParse(verify,out var reviewed)&&reviewed.FrameId=="seen"&&reviewed.Verification=="confirmed","visual reply can be inspected before next action");
+Check(Router.TryParse(verify,out var parsedReview)&&parsedReview.FrameId=="seen"&&parsedReview.Verification=="confirmed","visual reply can be inspected before next action");
 Check(!Router.TryParse(verify.Replace("confirmed","retry-blind"),out _),"verification does not accept automatic retries");
 const string wall="""{"version":1,"id":"next","operation":"desktop.wallpaper.set","expires_unix_ms":123,"image_path":"E:\\Art\\wall.jpg"}""";
 Check(Router.TryParse(wall,out var img)&&img.ImagePath is not null,"wallpaper command requires a selected local image");

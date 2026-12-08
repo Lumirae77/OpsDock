@@ -1,40 +1,11 @@
-# User-local runtime configuration and diagnostics
-Settings.json
-UsageSnapshot.json
-UsageHistory.json
-StartupDisabledBackup.json
-*.log
-*.jsonl
-Diagnostics-*.txt
-backups/
-*.bak
-*.tmp
-
-# Local screenshots and captures
-*.jpg
-*.jpeg
-*.png
-!OpsDock.png
-
-# Developer-local helper scripts and generated artefacts
-_*.py
-
-# .NET build outputs
 **/bin/
 **/obj/
 .vs/
+**/TestResults/
+**/node_modules/
 *.user
-*.suo
-
-# Generated publish artifacts
-artifacts/
-
-# Synthetic fixture, not runtime history
-!tests/OpsDock.AgentBridge.Tests/Fixtures/tool-history.valid.jsonl
-# Local-only PC Remote state
-pult-*.json
-*.sqlite*
 *.db
-.env*
+*.log
 *.pfx
 *.pem
+.env

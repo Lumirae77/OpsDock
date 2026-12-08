@@ -1,0 +1,135 @@
+Settings	Configuración	Einstellungen	Paramètres	Configurações	设置
+Statistics	Estadísticas	Statistik	Statistiques	Estatísticas	统计
+Share screen	Compartir pantalla	Bildschirm teilen	Partager l’écran	Compartilhar tela	共享屏幕
+Screen sharing	Uso compartido de pantalla	Bildschirmfreigabe	Partage d’écran	Compartilhamento de tela	屏幕共享
+Right-click the window or tray icon to open the menu.	Haz clic derecho en la ventana o en el icono de la bandeja para abrir el menú.	Öffne das Menü per Rechtsklick auf das Fenster oder das Symbol im Infobereich.	Fais un clic droit sur la fenêtre ou sur l’icône de la zone de notification pour ouvrir le menu.	Clique com o botão direito na janela ou no ícone da bandeja para abrir o menu.	右键单击窗口或托盘图标可打开菜单。
+Minimize to tray	Minimizar a la bandeja	In den Infobereich minimieren	Réduire dans la zone de notification	Minimizar para a bandeja	最小化到系统托盘
+Quit	Salir	Beenden	Quitter	Sair	退出
+link to GitHub	enlace a GitHub	Link zu GitHub	lien vers GitHub	link para o GitHub	GitHub 链接
+Could not open the link in your browser.	No se pudo abrir el enlace en el navegador.	Der Link konnte nicht im Browser geöffnet werden.	Impossible d’ouvrir le lien dans le navigateur.	Não foi possível abrir o link no navegador.	无法在浏览器中打开链接。
+Share a window with your assistant	Comparte una ventana con tu asistente	Teile ein Fenster mit deinem Assistenten	Partage une fenêtre avec ton assistant	Compartilhe uma janela com seu assistente	与助手共享一个窗口
+Only the selected window is shared. Control stays off.	Solo se comparte la ventana seleccionada. El control sigue desactivado.	Nur das ausgewählte Fenster wird geteilt. Die Steuerung bleibt aus.	Seule la fenêtre sélectionnée est partagée. Le contrôle reste désactivé.	Só a janela selecionada é compartilhada. O controle fica desativado.	仅共享所选窗口，远程控制保持关闭。
+Your screen shares	Tus sesiones de pantalla compartida	Deine Bildschirmfreigaben	Tes partages d’écran	Seus compartilhamentos de tela	你的屏幕共享记录
+Total	Total	Gesamt	Total	Total	总计
+Time	Duración	Dauer	Durée	Duração	时长
+Last share	Última sesión	Letzte Freigabe	Dernier partage	Último compartilhamento	上次共享
+Frames and window names are not saved	No se guardan las imágenes ni los nombres de las ventanas	Bilder und Fensternamen werden nicht gespeichert	Les images et les noms des fenêtres ne sont pas enregistrés	As imagens e os nomes das janelas não são salvos	不保存画面和窗口名称
+Desktop Commander statistics	Estadísticas de Desktop Commander	Desktop-Commander-Statistik	Statistiques de Desktop Commander	Estatísticas do Desktop Commander	Desktop Commander 统计
+Desktop Commander plan	Plan de Desktop Commander	Desktop-Commander-Tarif	Offre Desktop Commander	Plano do Desktop Commander	Desktop Commander 套餐
+Not sure	No lo sé	Unbekannt	Je ne sais pas	Não sei	不确定
+Check remaining quota	Consultar cuota restante	Verbleibendes Kontingent prüfen	Voir le quota restant	Ver limite restante	查看剩余额度
+Operations on this computer — from the local history	Operaciones en este equipo, según el historial local	Vorgänge auf diesem PC laut lokalem Verlauf	Opérations sur cet ordinateur, selon l’historique local	Operações neste computador, segundo o histórico local	此计算机上的操作（来自本地记录）
+All time	Desde el inicio	Gesamter Zeitraum	Depuis le début	Desde o início	全部时间
+This month	Este mes	Diesen Monat	Ce mois-ci	Neste mês	本月
+Successful	Correctas	Erfolgreich	Réussies	Bem-sucedidas	成功
+Failed	Fallidas	Fehlgeschlagen	Échouées	Com falha	失败
+Unreported	Sin resultado	Ohne Ergebnis	Sans résultat	Sem resultado	未记录结果
+Unreported is not failed: the log did not record an outcome for those entries.	Sin resultado no significa que fallara: el historial no registró el resultado.	Ohne Ergebnis bedeutet nicht fehlgeschlagen: Im Verlauf wurde kein Ergebnis gespeichert.	Sans résultat ne signifie pas un échec : l’historique n’a enregistré aucun résultat.	Sem resultado não significa falha: o histórico não registrou o desfecho.	未记录结果不代表失败，仅表示日志没有记录这些操作的结果。
+Most used operations	Operaciones más frecuentes	Häufigste Vorgänge	Opérations les plus fréquentes	Operações mais usadas	最常用操作
+Verify this PC	Verifica este equipo	Diesen PC bestätigen	Vérifie cet ordinateur	Verifique este computador	验证此电脑
+In the browser, sign in to Desktop Commander, match the code and select Verify Device.	Inicia sesión en Desktop Commander en el navegador, compara el código y pulsa «Verify Device».	Melde dich im Browser bei Desktop Commander an, vergleiche den Code und wähle „Verify Device“.	Connecte-toi à Desktop Commander dans le navigateur, compare le code et clique sur « Verify Device ».	Entre no Desktop Commander no navegador, confira o código e clique em «Verify Device».	在浏览器中登录 Desktop Commander，核对验证码后选择「Verify Device」。
+The menu opens automatically after this PC connects.	El menú se abre automáticamente al conectar este equipo.	Sobald dieser PC verbunden ist, öffnet sich das Menü automatisch.	Le menu s’ouvre automatiquement lorsque cet ordinateur se connecte.	O menu abre automaticamente quando este computador se conecta.	此电脑连接后，菜单会自动打开。
+Connection could not be confirmed. Check the browser or try again.	No se pudo confirmar la conexión. Revisa el navegador o vuelve a intentarlo.	Die Verbindung konnte nicht bestätigt werden. Prüfe den Browser oder versuche es erneut.	Impossible de confirmer la connexion. Vérifie le navigateur ou réessaie.	Não foi possível confirmar a conexão. Verifique o navegador ou tente novamente.	无法确认连接。请检查浏览器或重试。
+Start Desktop Commander	Iniciar Desktop Commander	Desktop Commander starten	Lancer Desktop Commander	Iniciar Desktop Commander	启动 Desktop Commander
+Starting Desktop Commander…	Iniciando Desktop Commander…	Desktop Commander wird gestartet…	Démarrage de Desktop Commander…	Iniciando o Desktop Commander…	正在启动 Desktop Commander…
+Could not check the status. Select the button to retry.	No se pudo comprobar el estado. Pulsa el botón para reintentar.	Der Status konnte nicht geprüft werden. Klicke erneut auf die Schaltfläche.	Impossible de vérifier l’état. Clique à nouveau sur le bouton.	Não foi possível verificar o status. Clique no botão para tentar novamente.	无法检查状态。点击按钮重试。
+Desktop Commander did not start. Check Node.js and try again.	Desktop Commander no se inició. Comprueba Node.js y vuelve a intentarlo.	Desktop Commander wurde nicht gestartet. Prüfe Node.js und versuche es erneut.	Desktop Commander n’a pas démarré. Vérifie Node.js et réessaie.	O Desktop Commander não iniciou. Verifique o Node.js e tente novamente.	Desktop Commander 未启动。请检查 Node.js 后重试。
+The previous start stalled. Close it in the installed OpsDock and try again.	El inicio anterior se bloqueó. Ciérralo en el OpsDock instalado y vuelve a intentarlo.	Der letzte Start hing fest. Beende ihn im installierten OpsDock und versuche es erneut.	Le démarrage précédent est bloqué. Arrête-le dans l’OpsDock installé et réessaie.	A inicialização anterior travou. Encerre-a no OpsDock instalado e tente novamente.	上次启动卡住了。请在已安装的 OpsDock 中停止它，然后重试。
+Language, theme, color and motion in OpsDock.	Idioma, tema, color y animaciones de OpsDock.	Sprache, Design, Farbe und Animationen in OpsDock.	Langue, thème, couleur et animations d’OpsDock.	Idioma, tema, cor e animações do OpsDock.	OpsDock 的语言、主题、配色和动效。
+Language	Idioma	Sprache	Langue	Idioma	语言
+Theme	Tema	Design	Thème	Tema	主题
+System	Sistema	System	Système	Sistema	跟随系统
+Dark	Oscuro	Dunkel	Sombre	Escuro	深色
+Light	Claro	Hell	Clair	Claro	浅色
+Windows accent	Color de Windows	Windows-Akzent	Couleur de Windows	Cor do Windows	Windows 强调色
+Ice blue	Azul hielo	Eisblau	Bleu glacier	Azul-gelo	冰蓝
+Teal	Verde azulado	Türkis	Sarcelle	Verde-azulado	蓝绿
+Indigo	Índigo	Indigo	Indigo	Índigo	靛蓝
+Amethyst	Amatista	Amethyst	Améthyste	Ametista	紫水晶
+Rose	Rosa	Rosa	Rose	Rosa	玫瑰红
+Amber	Ámbar	Bernstein	Ambre	Âmbar	琥珀色
+Graphite	Grafito	Graphit	Graphite	Grafite	石墨灰
+Accent color	Color de énfasis	Akzentfarbe	Couleur d’accentuation	Cor de destaque	强调色
+Animated background	Fondo animado	Animierter Hintergrund	Arrière-plan animé	Fundo animado	动态背景
+Done	Listo	Fertig	Terminé	Concluir	完成
+OpsDock settings	Configuración de OpsDock	OpsDock-Einstellungen	Paramètres d’OpsDock	Configurações do OpsDock	OpsDock 设置
+Settings could not be saved.	No se pudo guardar la configuración.	Die Einstellungen konnten nicht gespeichert werden.	Impossible d’enregistrer les paramètres.	Não foi possível salvar as configurações.	无法保存设置。
+Screen shares and Desktop Commander operations.	Sesiones de pantalla compartida y operaciones de Desktop Commander.	Bildschirmfreigaben und Desktop-Commander-Vorgänge.	Partages d’écran et opérations de Desktop Commander.	Compartilhamentos de tela e operações do Desktop Commander.	屏幕共享和 Desktop Commander 操作统计。
+Clear share counters	Borrar contadores de uso compartido	Freigabezähler zurücksetzen	Réinitialiser les compteurs de partage	Limpar contadores de compartilhamento	清空共享计数
+Clear share counters?	¿Borrar los contadores de uso compartido?	Freigabezähler zurücksetzen?	Réinitialiser les compteurs de partage ?	Limpar contadores de compartilhamento?	清空共享计数？
+Only OpsDock share counters are reset. Desktop Commander history and quota are unaffected.	Solo se borran los contadores de OpsDock. El historial y la cuota de Desktop Commander no cambian.	Nur die OpsDock-Freigabezähler werden zurückgesetzt. Verlauf und Kontingent von Desktop Commander bleiben unverändert.	Seuls les compteurs d’OpsDock sont réinitialisés. L’historique et le quota de Desktop Commander ne changent pas.	Só os contadores do OpsDock serão zerados. O histórico e o limite do Desktop Commander não mudam.	仅重置 OpsDock 的共享计数。Desktop Commander 的历史记录和额度不受影响。
+Clear	Borrar	Zurücksetzen	Réinitialiser	Limpar	清空
+Counters cleared.	Contadores borrados.	Zähler zurückgesetzt.	Compteurs réinitialisés.	Contadores limpos.	计数已清空。
+Could not clear the counters.	No se pudieron borrar los contadores.	Die Zähler konnten nicht zurückgesetzt werden.	Impossible de réinitialiser les compteurs.	Não foi possível limpar os contadores.	无法清空计数。
+No shares yet	Aún no hay sesiones	Noch keine Freigaben	Aucun partage pour l’instant	Nenhum compartilhamento ainda	暂无共享记录
+Free: 10,000 calls per month. Resets on the 1st at 00:00 UTC. Check your exact balance in the dashboard.	Free: 10.000 llamadas al mes. Se renueva el día 1 a las 00:00 UTC. Consulta tu saldo en el panel.	Free: 10.000 Aufrufe im Monat. Zurücksetzung am 1. um 00:00 UTC. Das genaue Kontingent steht im Dashboard.	Free : 10 000 appels par mois. Remise à zéro le 1er à 00 h 00 UTC. Consulte le solde dans le tableau de bord.	Free: 10.000 chamadas por mês. Renova no dia 1 à 00:00 UTC. Confira o saldo exato no painel.	Free：每月 10,000 次调用，每月 1 日 00:00 UTC 重置。确切剩余额度请查看控制面板。
+Pro: no monthly Desktop Commander call limit.	Pro: sin límite mensual de llamadas a Desktop Commander.	Pro: kein monatliches Aufruflimit für Desktop Commander.	Pro : pas de limite mensuelle d’appels pour Desktop Commander.	Pro: sem limite mensal de chamadas do Desktop Commander.	Pro：Desktop Commander 无月度调用限制。
+Which Desktop Commander plan do you have? This is separate from ChatGPT.	¿Qué plan de Desktop Commander tienes? Es independiente de ChatGPT.	Welchen Desktop-Commander-Tarif hast du? Er ist unabhängig von ChatGPT.	Quelle offre Desktop Commander utilises-tu ? Elle est distincte de ChatGPT.	Qual é o seu plano do Desktop Commander? Ele é separado do ChatGPT.	你使用的是哪种 Desktop Commander 套餐？它与 ChatGPT 套餐独立。
+Run command	Ejecutar comando	Befehl ausführen	Exécuter une commande	Executar comando	运行命令
+Read command output	Leer salida del comando	Befehlsausgabe lesen	Lire le résultat d’une commande	Ler saída do comando	读取命令输出
+Read file or image	Leer archivo o imagen	Datei oder Bild lesen	Lire un fichier ou une image	Ler arquivo ou imagem	读取文件或图片
+Write file	Escribir archivo	Datei schreiben	Écrire un fichier	Gravar arquivo	写入文件
+Edit file	Editar archivo	Datei bearbeiten	Modifier un fichier	Editar arquivo	编辑文件
+List folder	Ver carpeta	Ordner auflisten	Lister un dossier	Listar pasta	列出文件夹内容
+Search files	Buscar archivos	Dateien suchen	Rechercher des fichiers	Buscar arquivos	搜索文件
+Continue search	Continuar búsqueda	Suche fortsetzen	Poursuivre la recherche	Continuar busca	继续搜索
+File details	Detalles del archivo	Dateidetails	Détails du fichier	Detalhes do arquivo	文件详情
+Read settings	Leer configuración	Einstellungen lesen	Lire les paramètres	Ler configurações	读取设置
+List processes	Ver procesos	Prozesse auflisten	Lister les processus	Listar processos	列出进程
+Send command input	Enviar datos al comando	Eingabe an Befehl senden	Envoyer une entrée à la commande	Enviar entrada ao comando	发送命令输入
+View usage	Ver uso	Nutzung anzeigen	Voir l’utilisation	Ver uso	查看用量
+Other operation	Otra operación	Anderer Vorgang	Autre opération	Outra operação	其他操作
+sharing screen	compartiendo pantalla	Bildschirm wird geteilt	partage d’écran en cours	compartilhando tela	正在共享屏幕
+connecting	conectando	Verbindung wird hergestellt	connexion en cours	conectando	正在连接
+working	en curso	in Arbeit	en cours	em andamento	正在处理
+Desktop Commander off	Desktop Commander apagado	Desktop Commander aus	Desktop Commander arrêté	Desktop Commander desligado	Desktop Commander 已关闭
+error	error	Fehler	erreur	erro	错误
+waiting	en espera	wartet	en attente	em espera	等待中
+Open OpsDock	Abrir OpsDock	OpsDock öffnen	Ouvrir OpsDock	Abrir OpsDock	打开 OpsDock
+Quit OpsDock?	¿Salir de OpsDock?	OpsDock beenden?	Quitter OpsDock ?	Sair do OpsDock?	退出 OpsDock？
+Screen sharing and the assistant connection will stop.	Se detendrán el uso compartido y la conexión con el asistente.	Die Bildschirmfreigabe und die Verbindung zum Assistenten werden beendet.	Le partage d’écran et la connexion avec l’assistant seront arrêtés.	O compartilhamento de tela e a conexão com o assistente serão interrompidos.	屏幕共享将停止，与助手的连接将断开。
+Cancel	Cancelar	Abbrechen	Annuler	Cancelar	取消
+Close open OpsDock windows first.	Cierra primero las ventanas abiertas de OpsDock.	Schließe zuerst die offenen OpsDock-Fenster.	Ferme d’abord les fenêtres OpsDock ouvertes.	Feche primeiro as janelas abertas do OpsDock.	请先关闭已打开的 OpsDock 窗口。
+Finish the current operation or disable remote control.	Termina la operación actual o desactiva el control remoto.	Schließe den aktuellen Vorgang ab oder deaktiviere die Fernsteuerung.	Termine l’opération en cours ou désactive le contrôle à distance.	Conclua a operação atual ou desative o controle remoto.	请先完成当前操作或关闭远程控制。
+{0:N0} min {1:00} sec	{0:N0} min {1:00} s	{0:N0} Min. {1:00} Sek.	{0:N0} min {1:00} s	{0:N0} min {1:00} s	{0:N0} 分 {1:00} 秒
+{0:N0} sec	{0:N0} s	{0:N0} Sek.	{0:N0} s	{0:N0} s	{0:N0} 秒
+No source selected.	No se ha seleccionado una fuente.	Keine Quelle ausgewählt.	Aucune source sélectionnée.	Nenhuma fonte selecionada.	尚未选择共享来源。
+The preview will appear here	Aquí aparecerá la vista previa	Hier erscheint die Vorschau	L’aperçu s’affichera ici	A prévia aparecerá aqui	预览将显示在这里
+Select a source in the Windows picker. Your assistant sees only what you agree to share.	Elige una fuente en el selector de Windows. Tu asistente solo verá lo que autorices.	Wähle eine Quelle in der Windows-Auswahl. Dein Assistent sieht nur, was du freigibst.	Choisis une source dans le sélecteur Windows. Ton assistant ne verra que ce que tu autorises.	Escolha uma fonte no seletor do Windows. Seu assistente só verá o que você permitir.	在 Windows 的选择窗口中选择来源。助手只能看到你同意共享的内容。
+Select source	Elegir fuente	Quelle auswählen	Choisir une source	Selecionar fonte	选择共享来源
+Stop sharing	Dejar de compartir	Freigabe beenden	Arrêter le partage	Parar de compartilhar	停止共享
+Allow PC control	Permitir el control del PC	PC-Steuerung erlauben	Autoriser le contrôle du PC	Permitir controle do PC	允许控制电脑
+Control of the selected window is not available in this build.	El control de la ventana seleccionada no está disponible en esta versión.	Die Steuerung des ausgewählten Fensters ist in dieser Version nicht verfügbar.	Le contrôle de la fenêtre sélectionnée n’est pas disponible dans cette version.	O controle da janela selecionada não está disponível nesta versão.	此版本尚不支持控制所选窗口。
+Selection cancelled.	Selección cancelada.	Auswahl abgebrochen.	Sélection annulée.	Seleção cancelada.	已取消选择。
+Selected: {0}	Seleccionado: {0}	Ausgewählt: {0}	Sélection : {0}	Selecionado: {0}	已选择：{0}
+Windows could not open the source picker ({0:X8}).	Windows no pudo abrir el selector de fuentes ({0:X8}).	Windows konnte die Quellenauswahl nicht öffnen ({0:X8}).	Windows n’a pas pu ouvrir le sélecteur de source ({0:X8}).	O Windows não conseguiu abrir o seletor de fontes ({0:X8}).	Windows 无法打开来源选择窗口（{0:X8}）。
+Sharing · Ctrl+Shift+F10 to stop	Compartiendo · Ctrl+Shift+F10 para detener	Freigabe aktiv · Ctrl+Shift+F10 zum Beenden	Partage en cours · Ctrl+Shift+F10 pour arrêter	Compartilhando · Ctrl+Shift+F10 para parar	正在共享 · 按 Ctrl+Shift+F10 停止
+Sharing · waiting for the first frame · Ctrl+Shift+F10 to stop	Compartiendo · esperando la primera imagen · Ctrl+Shift+F10 para detener	Freigabe aktiv · warte auf erstes Bild · Ctrl+Shift+F10 zum Beenden	Partage en cours · première image en attente · Ctrl+Shift+F10 pour arrêter	Compartilhando · aguardando a primeira imagem · Ctrl+Shift+F10 para parar	正在共享 · 等待首帧 · 按 Ctrl+Shift+F10 停止
+Sharing · Windows did not return a frame · Ctrl+Shift+F10 to stop	Compartiendo · Windows no devolvió ninguna imagen · Ctrl+Shift+F10 para detener	Freigabe aktiv · kein Bild von Windows · Ctrl+Shift+F10 zum Beenden	Partage en cours · Windows n’a fourni aucune image · Ctrl+Shift+F10 pour arrêter	Compartilhando · o Windows não retornou uma imagem · Ctrl+Shift+F10 para parar	正在共享 · Windows 未返回画面 · 按 Ctrl+Shift+F10 停止
+Sharing · frame {0} · {1} · Ctrl+Shift+F10 to stop	Compartiendo · imagen {0} · {1} · Ctrl+Shift+F10 para detener	Freigabe aktiv · Bild {0} · {1} · Ctrl+Shift+F10 zum Beenden	Partage en cours · image {0} · {1} · Ctrl+Shift+F10 pour arrêter	Compartilhando · imagem {0} · {1} · Ctrl+Shift+F10 para parar	正在共享 · 第 {0} 帧 · {1} · 按 Ctrl+Shift+F10 停止
+Confirm sharing	Confirmar uso compartido	Freigabe bestätigen	Confirmer le partage	Confirmar compartilhamento	确认共享
+Share “{0}” with your assistant? A selected monitor is shared in full. This does not enable PC control.	¿Compartir «{0}» con tu asistente? Si seleccionas un monitor, se comparte entero. Esto no activa el control del PC.	„{0}“ mit deinem Assistenten teilen? Ein ausgewählter Bildschirm wird vollständig geteilt. Die PC-Steuerung bleibt aus.	Partager « {0} » avec ton assistant ? Si tu choisis un écran, il est partagé en entier. Le contrôle du PC reste désactivé.	Compartilhar «{0}» com seu assistente? Se você escolher um monitor, ele será compartilhado por inteiro. Isso não ativa o controle do PC.	要与助手共享“{0}”吗？如果选择显示器，将共享整块屏幕。此操作不会启用电脑控制。
+Share	Compartir	Teilen	Partager	Compartilhar	共享
+Could not connect screen sharing. Check your OpsDock and Node.js installation.	No se pudo conectar el uso compartido. Comprueba la instalación de OpsDock y Node.js.	Die Bildschirmfreigabe konnte nicht verbunden werden. Prüfe OpsDock und Node.js.	Impossible de connecter le partage d’écran. Vérifie l’installation d’OpsDock et de Node.js.	Não foi possível conectar o compartilhamento. Verifique a instalação do OpsDock e do Node.js.	无法连接屏幕共享。请检查 OpsDock 和 Node.js 的安装。
+Permission is limited to the selected source.	El permiso se limita a la fuente seleccionada.	Die Berechtigung gilt nur für die gewählte Quelle.	L’autorisation se limite à la source sélectionnée.	A permissão se limita à fonte selecionada.	权限仅适用于所选来源。
+Finish signing in to Desktop Commander on first use.	Completa el inicio de sesión en Desktop Commander la primera vez.	Schließe bei der ersten Nutzung die Anmeldung bei Desktop Commander ab.	Termine la connexion à Desktop Commander lors de la première utilisation.	Conclua o login no Desktop Commander no primeiro uso.	首次使用时，请完成 Desktop Commander 登录。
+Your assistant cannot see the screen. A new share needs permission.	Tu asistente no puede ver la pantalla. Hace falta permiso para volver a compartir.	Dein Assistent kann den Bildschirm nicht sehen. Für eine neue Freigabe ist eine Erlaubnis nötig.	Ton assistant ne peut pas voir l’écran. Un nouveau partage nécessite une autorisation.	Seu assistente não pode ver a tela. Um novo compartilhamento precisa de permissão.	助手无法看到屏幕。再次共享需要重新授权。
+Waiting for selection:	Esperando selección:	Warte auf Auswahl:	En attente de la sélection :	Aguardando seleção:	等待选择：
+Sharing stopped · source closed.	El uso compartido se detuvo · se cerró la fuente.	Freigabe beendet · Quelle geschlossen.	Partage arrêté · source fermée.	Compartilhamento encerrado · fonte fechada.	共享已停止 · 来源已关闭。
+Sharing stopped · the Windows session is unavailable.	El uso compartido se detuvo · la sesión de Windows no está disponible.	Freigabe beendet · Windows-Sitzung nicht verfügbar.	Partage arrêté · session Windows indisponible.	Compartilhamento encerrado · sessão do Windows indisponível.	共享已停止 · Windows 会话不可用。
+Sharing stopped · ten minutes elapsed.	El uso compartido se detuvo · han pasado diez minutos.	Freigabe beendet · zehn Minuten sind abgelaufen.	Partage arrêté · dix minutes écoulées.	Compartilhamento encerrado · passaram dez minutos.	共享已停止 · 已达到十分钟时限。
+Sharing stopped · connection with the receiver was lost.	El uso compartido se detuvo · se perdió la conexión con el receptor.	Freigabe beendet · Verbindung zum Empfänger verloren.	Partage arrêté · connexion au récepteur perdue.	Compartilhamento encerrado · conexão com o receptor perdida.	共享已停止 · 与接收端断开连接。
+Sharing stopped · could not start the bridge.	El uso compartido se detuvo · no se pudo iniciar el puente.	Freigabe beendet · die Verbindungskomponente konnte nicht gestartet werden.	Partage arrêté · impossible de démarrer la passerelle.	Compartilhamento encerrado · não foi possível iniciar a ponte.	共享已停止 · 无法启动连接桥接。
+Sharing stopped · the bridge closed.	El uso compartido se detuvo · se cerró el puente.	Freigabe beendet · die Verbindungskomponente wurde geschlossen.	Partage arrêté · passerelle fermée.	Compartilhamento encerrado · a ponte foi fechada.	共享已停止 · 连接桥接已关闭。
+Sharing stopped · could not connect a local receiver.	El uso compartido se detuvo · no se pudo conectar el receptor local.	Freigabe beendet · lokaler Empfänger konnte nicht verbunden werden.	Partage arrêté · impossible de connecter le récepteur local.	Compartilhamento encerrado · não foi possível conectar o receptor local.	共享已停止 · 无法连接本地接收端。
+Could not start · Ctrl+Shift+F10 is in use.	No se pudo iniciar · Ctrl+Shift+F10 ya está en uso.	Start nicht möglich · Ctrl+Shift+F10 ist bereits belegt.	Démarrage impossible · Ctrl+Shift+F10 est déjà utilisé.	Não foi possível iniciar · Ctrl+Shift+F10 já está em uso.	无法开始共享 · Ctrl+Shift+F10 已被占用。
+Sharing stopped · Windows did not allow access to the source.	El uso compartido se detuvo · Windows no permitió acceder a la fuente.	Freigabe beendet · Windows hat den Zugriff auf die Quelle nicht erlaubt.	Partage arrêté · Windows a refusé l’accès à la source.	Compartilhamento encerrado · o Windows não permitiu acesso à fonte.	共享已停止 · Windows 未允许访问此来源。
+Sharing stopped. Select a source to share again.	Se detuvo el uso compartido. Selecciona una fuente para volver a compartir.	Freigabe beendet. Wähle eine Quelle, um erneut zu teilen.	Partage arrêté. Choisis une source pour reprendre le partage.	O compartilhamento foi encerrado. Selecione uma fonte para compartilhar novamente.	共享已停止。选择来源后可再次共享。
+Minimize window	Minimizar ventana	Fenster minimieren	Réduire la fenêtre	Minimizar janela	最小化窗口
+Maximize window	Maximizar ventana	Fenster maximieren	Agrandir la fenêtre	Maximizar janela	最大化窗口
+Restore window	Restaurar ventana	Fenster wiederherstellen	Restaurer la fenêtre	Restaurar janela	还原窗口
+Close window	Cerrar ventana	Fenster schließen	Fermer la fenêtre	Fechar janela	关闭窗口
+No operations yet	Aún no hay operaciones	Noch keine Vorgänge	Aucune opération pour le moment	Ainda não há operações	暂无操作
+10,000 calls per month	10 000 llamadas al mes	10.000 Aufrufe pro Monat	10 000 appels par mois	10 mil chamadas por mês	每月 10,000 次调用
+No monthly limit	Sin límite mensual	Kein Monatslimit	Sans limite mensuelle	Sem limite mensal	无月度上限
+Account dashboard	Panel de cuenta	Kontoübersicht	Espace personnel	Painel da conta	账户面板

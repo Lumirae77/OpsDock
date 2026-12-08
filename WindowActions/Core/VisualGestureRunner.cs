@@ -45,8 +45,7 @@ public sealed class VisualGestureRunner(IVisualInputBackend backend)
             {
                 for(int i=1;i<=8;i++)
                 {
-                    var q=new FramePoint((int)(drag.From.X+((long)drag.To.X-drag.From.X)*i/8),
-                        (int)(drag.From.Y+((long)drag.To.Y-drag.From.Y)*i/8));
+                    var q=CursorGlide.At(drag.From,drag.To,i,8);
                     if(!Move(q)){moved=false;break;} Thread.Sleep(16);
                 }
             }

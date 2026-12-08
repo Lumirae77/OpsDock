@@ -27,25 +27,92 @@ namespace OpsDock.App;
 
 public partial class App : System.Windows.Application
 {
-    private const string MutexName = @"Local\OpsDock.ComputerControl.RC5.StartupPreview";
+    private const string MutexName = @"Local\OpsDock.RC6.ScreenView";
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
     private bool _allowShutdown;
     private bool _minimizeToTray = true;
     private ServiceProvider? _services;
     private ShellWindow? _shellWindow;
+    private StartupPultHost? _startupPult;
+    private bool _startPult;
+    private bool _exitStarted;
     private Forms.NotifyIcon? _trayIcon;
+    private Drawing.Icon? _originalTrayIcon;
+    private IntPtr _originalTrayHandle;
+    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr CreateIconFromResourceEx(byte[] data, uint length, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] bool icon,
+        uint version, int width, int height, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
     private Forms.ContextMenuStrip? _trayMenu;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
-        CursorPreviewRendering.BeforeStartup();
+        CursorPreviewRendering.BeforeStartup(e.Args);
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        if (e.Args.Length > 0 && e.Args[0] is "--opsdock-scroll-status" or "--opsdock-scroll")
+        {
+            Shutdown(await QaScrollBroker.RunCliAsync(e.Args));
+            return;
+        }
+        if (e.Args is ["--opsdock-send-one-click", var pipeName])
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(66));
+            var outcome = await BoundScreenCommandPipe.SendFromStandardInputAsync(pipeName, Console.OpenStandardInput(), timeout.Token);
+            Shutdown((int)outcome);
+            return;
+        }
+#if OPSDOCK_CONSUMER_VALIDATION
+        if (e.Args is ["--verify-consumer-payload"])
+        {
+            try { Shutdown(await ScreenBridgePreview.VerifyReuseAsync()); }
+            catch { Shutdown(100); }
+            return;
+        }
+#endif
+#if !OPSDOCK_CONSUMER
+        if (e.Args is ["--verify-screen-companion", var node, var worker])
+        {
+            try { Shutdown(await CompanionRelayCheck.RunAsync(node, worker)); }
+            catch { Shutdown(100); }
+            return;
+        }
+        if (e.Args is ["--verify-preview-reuse"])
+        {
+            try { Shutdown(await ScreenBridgePreview.VerifyReuseAsync()); }
+            catch { Shutdown(100); }
+            return;
+        }
+        if (e.Args is ["--verify-preview-bridge"])
+        {
+            try { Shutdown(await ScreenBridgePreview.VerifyAsync()); }
+            catch { Shutdown(100); }
+            return;
+        }
+        if (e.Args is ["--verify-screen-relay"])
+        {
+            try { Shutdown(await LoopbackFrameCheck.RunAsync()); }
+            catch { Shutdown(100); }
+            return;
+        }
 
+#endif
         try
         {
-            _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out _ownsMutex);
+            bool isolatedBridge = !ConsumerBuild.Enabled && e.Args is ["--open-screen-bridge-preview"];
+            string instanceName = isolatedBridge ? MutexName + ".BridgePreview" : MutexName;
+#if OPSDOCK_CONSUMER_VALIDATION
+            if (ConsumerBuild.Enabled && (e.Args is ["--verify-consumer-appearance"] or ["--verify-consumer-performance"] or ["--verify-consumer-intro"] or ["--verify-consumer-panels"]) &&
+                Environment.GetEnvironmentVariable("OPSDOCK_DATA_HOME") is { Length: > 0 } appearanceTestHome &&
+                System.IO.Path.IsPathFullyQualified(appearanceTestHome))
+            {
+                instanceName = MutexName + ".ConsumerAppearanceQA";
+                if (e.Args is ["--verify-consumer-intro"]) _startupQaAgent = new StartupQaAgent();
+            }
+#endif
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, instanceName, out _ownsMutex);
             if (!_ownsMutex)
             {
                 System.Windows.MessageBox.Show("OpsDock уже запущен. Проверьте значок приложения в системном трее.",
@@ -56,45 +123,107 @@ public partial class App : System.Windows.Application
 
             AgentLauncherProvisioner.Ensure(AppPaths.LauncherPath);
             _services = ConfigureServices();
+            CursorPreviewRendering.Milestone("schema:start");
             await _services.GetRequiredService<SchemaMigrator>().MigrateAsync();
+            CursorPreviewRendering.Milestone("schema:done");
+            CursorPreviewRendering.Milestone("settings-import:start");
             await _services.GetRequiredService<LegacySettingsImporter>().ImportIfNeededAsync();
+            CursorPreviewRendering.Milestone("settings-import:done");
 
+            CursorPreviewRendering.Milestone("settings-read:start");
             var settings = await _services.GetRequiredService<ISettingsRepository>().GetAsync();
+            CursorPreviewRendering.Milestone("settings-read:done");
             _minimizeToTray = settings.MinimizeToTray;
-            _services.GetRequiredService<ThemeManager>().Apply(this, settings.Theme, settings.AccentColor, settings.UseSystemAccent);
+            if (ConsumerBuild.Enabled)
+            {
+                ConsumerAppearance.Read().Apply(this, _services.GetRequiredService<ThemeManager>());
+                Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnConsumerSystemPreferenceChanged;
+            }
+            else _services.GetRequiredService<ThemeManager>().Apply(this, settings.Theme, settings.AccentColor, settings.UseSystemAccent);
             _shellWindow = _services.GetRequiredService<ShellWindow>();
             _shellWindow.Width = settings.WindowWidth;
             _shellWindow.Height = settings.WindowHeight;
             _services.GetRequiredService<SettingsViewModel>().SettingsSaved += (_, saved) => _minimizeToTray = saved.MinimizeToTray;
             _shellWindow.Closing += OnShellWindowClosing;
+            CursorPreviewRendering.Milestone("tray:start");
             InitializeTrayIcon();
+            CursorPreviewRendering.Milestone("tray:done");
             CursorPreviewRendering.Trace(_shellWindow);
             if(Environment.GetEnvironmentVariable("OPSDOCK_START_MINIMIZED")=="1")
             {
                 _shellWindow.ShowActivated=false;
                 _shellWindow.WindowState=System.Windows.WindowState.Minimized;
             }
+            CursorPreviewRendering.Milestone("window-show:start");
             _shellWindow.Show();
-            if(e.Args.Length==0) _startupPult=new StartupPultHost();
-            if (e.Args.SequenceEqual(new[] { "--requests" })) _shellWindow.OpenComputerControl(_shellWindow);
-            else if (e.Args is ["--visual-calculator-test",var requestId] &&
-                     Guid.TryParseExact(requestId,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,requestId);
-            else if (e.Args is ["--visual-calculator-gestures",var gestureRequest] &&
-                     Guid.TryParseExact(gestureRequest,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,gestureRequest,true);
-            else if (e.Args is ["--direct-calculator-layout",var placementRequest] &&
-                     Guid.TryParseExact(placementRequest,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,placementRequest,true,true);
-            else if (e.Args is ["--visual-notepad-gestures",var editorRequest] &&
-                     Guid.TryParseExact(editorRequest,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,editorRequest,false,false,true);
-            else if (e.Args is ["--visual-calc-multi",var roundRequest] &&
-                     Guid.TryParseExact(roundRequest,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,roundRequest,true,false,false,true);
-            else if (e.Args is ["--visual-calc-multi-secondary",var secondRound] &&
-                     Guid.TryParseExact(secondRound,"N",out _))
-                _shellWindow.OpenComputerControl(_shellWindow,secondRound,true,false,false,true,true);
+            CursorPreviewRendering.Milestone("window-show:done");
+#if OPSDOCK_CONSUMER_VALIDATION
+            if (instanceName.EndsWith(".ConsumerAppearanceQA", StringComparison.Ordinal))
+            {
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(500);
+                        if (e.Args is ["--verify-consumer-intro"])
+                        {
+                            await VerifyConsumerIntroAsync(_shellWindow);
+                            _allowShutdown = true;
+                            Shutdown();
+                            return;
+                        }
+                        if (e.Args is ["--verify-consumer-panels"])
+                        {
+                            await VerifyConsumerPanelsAsync(_shellWindow);
+                            _allowShutdown = true;
+                            Shutdown();
+                            return;
+                        }
+                        if (e.Args is ["--verify-consumer-performance"])
+                        {
+                            await VerifyConsumerPerformanceAsync(_shellWindow);
+                            _allowShutdown = true;
+                            Shutdown();
+                            return;
+                        }
+                        var appearanceHome = _shellWindow.FindName("ConsumerHome") as FrameworkElement;
+                        for (int wait = 0; wait < 50 && appearanceHome?.IsVisible != true; wait++) await Task.Delay(100);
+                        if (appearanceHome?.IsVisible != true)
+                            throw new InvalidOperationException("Consumer home was not ready for the appearance check.");
+                        if (_shellWindow.Content is not FrameworkElement surface)
+                            throw new InvalidOperationException("No consumer visual");
+                        surface.UpdateLayout();
+                        var face = (System.Windows.Media.FontFamily)Resources["ConsumerSmallFont"];
+                        if (!new System.Windows.Media.Typeface(face, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
+                            .TryGetGlyphTypeface(out var glyph) || !glyph.CharacterToGlyphMap.ContainsKey(1046) ||
+                            !glyph.FontUri.ToString().Contains("nunito-regular.ttf", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Bundled Nunito did not resolve");
+                        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                            (int)Math.Ceiling(surface.ActualWidth), (int)Math.Ceiling(surface.ActualHeight),
+                            96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        bmp.Render(surface);
+                        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                        using (var stream = System.IO.File.Create(System.IO.Path.Combine(AppPaths.DataDirectory, "appearance-qa.png")))
+                            png.Save(stream);
+                        _allowShutdown = true;
+                        Shutdown();
+                    }
+                    catch (Exception ex)
+                    {
+                        System.IO.File.WriteAllText(System.IO.Path.Combine(AppPaths.DataDirectory, "appearance-qa-error.txt"), ex.ToString());
+                        _allowShutdown = true;
+                        Shutdown(1);
+                    }
+                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+#endif
+            _startPult = !ConsumerBuild.Enabled && e.Args.Length == 0;
+            CursorPreviewRendering.Milestone("bridge-start:start");
+            ResumePultAfterScreenView();
+            CursorPreviewRendering.Milestone("bridge-start:done");
+            if (!ConsumerBuild.Enabled && e.Args.SequenceEqual(new[] { "--requests" })) _shellWindow.ShowWindowsActions();
+            if (isolatedBridge) _ = Dispatcher.InvokeAsync(() => _shellWindow?.ShowScreenView());
         }
         catch (Exception exception)
         {
@@ -120,11 +249,86 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private StartupPultHost? _startupPult;
+    internal IAgentController? ConsumerAgent =>
+#if OPSDOCK_CONSUMER_VALIDATION
+        _startupQaAgent ??
+#endif
+        _services?.GetService<IAgentController>();
+
+    internal string ConsumerSystemAccent() =>
+        _services?.GetService<WindowsThemeProvider>()?.GetCurrentTheme().AccentColor ?? "#38BDF8";
+
+    internal bool SaveConsumerAppearance(ConsumerAppearance value)
+    {
+        if (_services?.GetService<ThemeManager>() is not { } themes || !value.TrySave()) return false;
+        value.Apply(this, themes);
+        RefreshConsumerIcon();
+        return true;
+    }
+
+    private void OnConsumerSystemPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs args)
+    {
+        if (_exitStarted) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            var current = ConsumerAppearance.Read();
+            if ((current.Theme == "system" || current.Accent == "system") &&
+                _services?.GetService<ThemeManager>() is { } themes)
+            {
+                current.Apply(this, themes);
+                RefreshConsumerIcon();
+            }
+        });
+    }
+
+    internal bool ConsumerPultEnabled => ConsumerBuild.Enabled && _startupPult is not null;
+
+    internal bool SetConsumerPult(bool enable)
+    {
+        if (!ConsumerBuild.Enabled || (enable && (_allowShutdown || _exitStarted))) return false;
+        if (!enable)
+        {
+            _startPult = false;
+            _startupPult?.Dispose();
+            _startupPult = null;
+            return true;
+        }
+        try
+        {
+            _startupPult ??= new StartupPultHost();
+            _startPult = true;
+            return true;
+        }
+        catch
+        {
+            _startPult = false;
+            _startupPult = null;
+            return false;
+        }
+    }
+
+    internal bool TryPausePultForScreenView()
+    {
+        if (_startupPult is { CanSuspend: false }) return false;
+        _startupPult?.Dispose();
+        _startupPult = null;
+        return true;
+    }
+
+    internal void ResumePultAfterScreenView()
+    {
+        if (_startPult && !_allowShutdown && !_exitStarted && _startupPult is null)
+            _startupPult = new StartupPultHost();
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _exitStarted = true;
+        _consumerIconTimer?.Stop();
+        ScreenBridgePreview.ShutdownPersistent();
+        if (ConsumerBuild.Enabled) Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnConsumerSystemPreferenceChanged;
         _startupPult?.Dispose();
+        _startupPult = null;
         if (_trayIcon is not null)
         {
             _trayIcon.Visible = false;
@@ -132,6 +336,13 @@ public partial class App : System.Windows.Application
             _trayIcon = null;
         }
 
+        _originalTrayIcon?.Dispose();
+        _originalTrayIcon = null;
+        if (_originalTrayHandle != IntPtr.Zero)
+        {
+            DestroyIcon(_originalTrayHandle);
+            _originalTrayHandle = IntPtr.Zero;
+        }
         _trayMenu?.Dispose();
         _trayMenu = null;
         _services?.Dispose();
@@ -190,6 +401,7 @@ public partial class App : System.Windows.Application
                 ?? throw new InvalidOperationException("The current executable path could not be resolved.")));
 
         services.AddSingleton(_ => new LocalLogService(AppPaths.LogDirectory));
+        services.AddSingleton<ConsumerUsageService>();
         services.AddSingleton<IDashboardService, DashboardService>();
         services.AddSingleton<DashboardViewModel>();
         services.AddSingleton<ActivityViewModel>();
@@ -206,6 +418,43 @@ public partial class App : System.Windows.Application
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }
 
+    private System.Windows.Threading.DispatcherTimer? _consumerIconTimer;
+    private AgentStatus _consumerAgentStatus = AgentStatus.Unknown;
+    private ConsumerIconState _consumerShareState = ConsumerIconState.Waiting;
+    private bool _readingConsumerAgent;
+
+    private void StartConsumerStatus()
+    {
+        if (!ConsumerBuild.Enabled) return;
+        _consumerIconTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _consumerIconTimer.Tick += async (_, _) => await RefreshConsumerAgentStatus();
+        _consumerIconTimer.Start();
+        _ = RefreshConsumerAgentStatus();
+    }
+
+    private async Task RefreshConsumerAgentStatus()
+    {
+        if (_exitStarted || _readingConsumerAgent || _services?.GetService<IAgentController>() is not { } controller) return;
+        _readingConsumerAgent = true;
+        try { _consumerAgentStatus = await controller.GetStatusAsync(); }
+        catch { _consumerAgentStatus = AgentStatus.Unknown; }
+        finally { _readingConsumerAgent = false; if (!_exitStarted) RefreshConsumerIcon(); }
+    }
+
+    internal void ConsumerShareState(ConsumerIconState value)
+    {
+        if (!ConsumerBuild.Enabled) return;
+        _consumerShareState = value;
+        RefreshConsumerIcon();
+    }
+
+    private void RefreshConsumerIcon()
+    {
+        if (!ConsumerBuild.Enabled || _exitStarted || _trayIcon is null) return;
+        var iconState = ConsumerStatusIcon.Resolve(_consumerShareState, _startupPult?.IsBusy == true, _consumerAgentStatus);
+        _trayIcon.Text = "OpsDock · " + ConsumerStatusIcon.Describe(iconState);
+    }
+
     private void InitializeTrayIcon()
     {
         _trayMenu = new Forms.ContextMenuStrip();
@@ -216,20 +465,112 @@ public partial class App : System.Windows.Application
         _trayMenu.Items.Add(openItem);
         _trayMenu.Items.Add(new Forms.ToolStripSeparator());
         _trayMenu.Items.Add(exitItem);
+        if (ConsumerBuild.Enabled)
+        {
+            ConfigureConsumerTrayMenu();
+            _trayMenu.Opening += (_, _) => ConfigureConsumerTrayMenu();
+            ConsumerTrayRenderer.AttachMotion(_trayMenu);
+        }
 
+        if (ConsumerBuild.Enabled)
+        {
+            using var stream = typeof(App).Assembly.GetManifestResourceStream("OpsDock.App.TrayOriginal.png");
+            if (stream is not null)
+            {
+                using var buffer = new System.IO.MemoryStream();
+                stream.CopyTo(buffer);
+                byte[] png = buffer.ToArray();
+                _originalTrayHandle = CreateIconFromResourceEx(png, (uint)png.Length, true, 0x30000, 32, 32, 0);
+                if (_originalTrayHandle != IntPtr.Zero) _originalTrayIcon = Drawing.Icon.FromHandle(_originalTrayHandle);
+            }
+        }
         _trayIcon = new Forms.NotifyIcon
         {
-            Icon = Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? Drawing.SystemIcons.Application,
-            Text = "OpsDock — Desktop Commander Remote",
+            Icon = _originalTrayIcon ?? Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? Drawing.SystemIcons.Application,
+            Text = ConsumerBuild.Enabled ? "OpsDock" : "OpsDock — Desktop Commander Remote",
             ContextMenuStrip = _trayMenu,
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => RestoreWindow();
+        if (ConsumerBuild.Enabled && _shellWindow is not null)
+        {
+            var taskbar = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(
+                "pack://application:,,,/OpsDock.App;component/Assets/OpsDock.Taskbar.ico", UriKind.Absolute));
+            taskbar.Freeze();
+            _shellWindow.Icon = taskbar;
+        }
+        StartConsumerStatus();
+    }
+
+    private void ConfigureConsumerTrayMenu()
+    {
+        if (_trayMenu is null) return;
+        while (_trayMenu.Items.Count > 0)
+        {
+            var previous = _trayMenu.Items[0];
+            _trayMenu.Items.RemoveAt(0);
+            previous.Image?.Dispose();
+            previous.Dispose();
+        }
+        var renderer = new ConsumerTrayRenderer();
+        bool highContrast = System.Windows.SystemParameters.HighContrast;
+        var foreground = highContrast ? Drawing.SystemColors.MenuText : renderer.TextColor;
+        _trayMenu.Renderer = highContrast ? new Forms.ToolStripSystemRenderer() : renderer;
+        _trayMenu.ShowImageMargin = true;
+        _trayMenu.ShowCheckMargin = false;
+        _trayMenu.Padding = highContrast ? new Forms.Padding(5) : new Forms.Padding(9,7,9,9);
+        _trayMenu.ImageScalingSize = new Drawing.Size(19,19);
+        _trayMenu.BackColor = highContrast ? Drawing.SystemColors.Menu : renderer.SurfaceColor;
+        _trayMenu.ForeColor = foreground;
+        _trayMenu.DropShadowEnabled = true;
+        if (!highContrast)
+        {
+            _trayMenu.Items.Add(new Forms.ToolStripLabel("OpsDock") { Name = "TrayHeading",
+                Padding = new Forms.Padding(14,6,14,6), TextAlign = Drawing.ContentAlignment.MiddleLeft });
+        }
+        void Add(string ru, string en, string glyph, Action action)
+        {
+            var item = new Forms.ToolStripMenuItem(ConsumerAppearance.Tr(ru, en))
+            {
+                Padding = highContrast ? new Forms.Padding(9,5,9,5) : new Forms.Padding(17,7,26,7),
+                Image = ConsumerTrayRenderer.FluentGlyph(glyph, foreground),
+                ForeColor = foreground
+            };
+            item.Click += (_, _) => action();
+            _trayMenu.Items.Add(item);
+        }
+        Add("Открыть OpsDock", "Open OpsDock", "\uE80F", RestoreWindow);
+        Add("Показать экран", "Share screen", "\uE7F4", () => { RestoreWindow(); _shellWindow?.ShowScreenView(); });
+        Add("Статистика", "Statistics", "\uE9D2", () => { RestoreWindow(); _shellWindow?.OpenConsumerStatistics(); });
+        Add("Настройки", "Settings", "\uE713", () => { RestoreWindow(); _shellWindow?.OpenConsumerSettings(); });
+        _trayMenu.Items.Add(new Forms.ToolStripSeparator());
+        Add("Выход", "Quit", "\uE8BB", CloseConsumerApplication);
+        _trayMenu.Items[_trayMenu.Items.Count - 1].Name = "TrayQuit";
+    }
+
+    internal void CloseConsumerApplication()
+    {
+        RestoreWindow();
+        if (_shellWindow is not { } owner || owner.OwnedWindows.Count != 0) return;
+        if (ConsumerDialogs.Confirm(owner, ConsumerAppearance.Tr("Выйти из OpsDock?","Quit OpsDock?"),
+            ConsumerAppearance.Tr("Показ и подключение к ассистенту остановятся.",
+                "Screen sharing and the assistant connection will stop."),
+            ConsumerAppearance.Tr("Выйти","Quit"))) ConsumerMotion.ExitWindow(owner, ExitApplication);
     }
 
     private void OnShellWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_allowShutdown) return;
+        if (ConsumerBuild.Enabled && sender is ShellWindow consumer)
+        {
+            e.Cancel = true;
+            ConsumerMotion.ExitWindow(consumer, () =>
+            {
+                if (_minimizeToTray) consumer.Hide();
+                else ExitApplication();
+            });
+            return;
+        }
         if (_minimizeToTray)
         {
             e.Cancel = true;

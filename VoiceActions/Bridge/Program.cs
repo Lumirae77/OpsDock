@@ -65,10 +65,12 @@ else
     }
     var handoff=FileHandoff.Create();
     string json=new(input,0,count);
-    reply=count>512?Router.Error("bad_request"):new Router(new Calculator(),new ReplayFile(),TimeProvider.System,new WindowsBridge(),handoff,()=>OpsDock.WindowsShell.Desktop.SystemVolume.Read()?.Percent,AdjustSystemAudio,()=>OpsDock.WindowsShell.Desktop.SystemWallpaper.IsConfigured(),SetWallpaper,OpsDock.WindowsShell.Desktop.SteamLaunch.CountInstalled,ReadSteam,StartSteam,MediaDirect.Run).Run(json);
-    if(reply.result is {} data&&Router.TryParse(json,out var action)&&action.Operation is (Operation.MediaPlay or Operation.MediaPause or Operation.MediaSeek or Operation.AudioSet or Operation.WallpaperSet or Operation.SteamGameOpen))
-        new PultActionSummaryStore(BridgeHome.Root).Observe(action.Operation,reply.status,data);
-    if(waitForReceipt&&reply.status=="queued_for_pult"&&reply.request_id is {} pending&&Router.TryParse(json,out var spec))
+    var router=new Router(new Calculator(),new ReplayFile(),TimeProvider.System,new WindowsBridge(),handoff,
+        audioLevel:()=>OpsDock.WindowsShell.Desktop.SystemVolume.Read()?.Percent,
+        wallpaperStatus:()=>OpsDock.WindowsShell.Desktop.SystemWallpaper.IsConfigured(),
+        steamLibrary:OpsDock.WindowsShell.Desktop.SteamLaunch.CountInstalled,steamStatus:ReadSteam,media:MediaDirect.Run);
+    reply=count>512?Router.Error("bad_request"):LocalControl.Submit(json,router,handoff);
+    if(waitForReceipt&&reply.status is ("needs_local_confirmation" or "claimed" or "executing")&&reply.request_id is {} pending&&Router.TryParse(json,out var spec))
     {
         long left=spec.ExpiryMs-DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var terminal=await handoff.ReadUntilAsync(pending,TimeSpan.FromMilliseconds(Math.Clamp(left,0,8000)));
@@ -84,37 +86,6 @@ static (string Status,Result Data) ReadSteam(string game)
     return (state=="steam_library_unavailable"||state=="steam_unavailable"?"unavailable":"ok",
         new(state,verified_window:state=="game_window_verified"));
 }
-static (string Status,Result Data) StartSteam(string game)
-{
-    var status=OpsDock.WindowsShell.Desktop.SteamLaunch.StartSelected(game,()=>true);
-    return status switch
-    {
-        OpsDock.WindowsShell.Desktop.LayoutResult.Confirmed=>("confirmed",new("game_window_already_verified",verified_window:true)),
-        OpsDock.WindowsShell.Desktop.LayoutResult.Rejected=>("rejected",new("no_unique_installed_game")),
-        _=>("requested_unverified",new("steam_start_requested_check_window",launched:true))
-    };
-}
-
-static (string Status,Result Data) SetWallpaper(string selected)
-{
-    var status=OpsDock.WindowsShell.Desktop.SystemWallpaper.SetSelected(selected,()=>true);
-    return status switch
-    {
-        OpsDock.WindowsShell.Desktop.LayoutResult.Confirmed=>("confirmed",new("selected_wallpaper_confirmed",action_sent:true,display_verified:true)),
-        OpsDock.WindowsShell.Desktop.LayoutResult.Rejected=>("rejected",new("selected_wallpaper_not_applied")),
-        _=>("requested_unverified",new("selected_wallpaper_unverified_no_repeat",action_sent:true))
-    };
-}
-
-static (string Status,Result Data) AdjustSystemAudio(VolumeProposal request)
-{
-    if(OpsDock.WindowsShell.Desktop.SystemVolume.Read() is not {} endpoint)
-        return ("unavailable",new("default_audio_endpoint_unavailable"));
-    var result=OpsDock.WindowsShell.Desktop.SystemVolume.Change(endpoint.Endpoint,request.Level,request.Delta,()=>true);
-    return (result.Status,new(result.After is {} p?$"default_output_volume_{p}":result.Status,
-        action_sent:result.Status=="confirmed"&&result.Before!=result.After,display_verified:result.Status=="confirmed"));
-}
-
 internal sealed class ReplayFile:IReplay
 {
     private static readonly string Root=Path.Combine(BridgeHome.Root,"voice-replay");

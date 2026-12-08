@@ -23,15 +23,16 @@ public sealed class DesktopCursorSession
     private static bool BoundsMatch(CursorNative.MonitorInfo a,CursorNative.MonitorInfo b)=>
         a.Monitor.L==b.Monitor.L&&a.Monitor.R==b.Monitor.R&&a.Monitor.T==b.Monitor.T&&a.Monitor.B==b.Monitor.B;
 
-    public void Before(bool pointer)
+    public bool Before(bool pointer)
     {
-        if(!Snapshot(out var pt,out var stamp)||!CursorNative.ButtonsUp()){policy.Invalidate();return;}
+        if(!Snapshot(out var pt,out var stamp)||!CursorNative.ButtonsUp()){policy.Invalidate();return false;}
         if(pointer&&originMonitor==0)
         {
             originMonitor=MonitorFromPoint(pt,0);
-            if(!ReadMonitor(originMonitor,out physicalOrigin)){policy.Invalidate();return;}
+            if(!ReadMonitor(originMonitor,out physicalOrigin)){policy.Invalidate();return false;}
         }
         policy.Begin(new(pt.X,pt.Y),stamp,pointer);
+        return policy.CanContinue;
     }
     public void After(bool pointer,FramePoint? sent)
     {

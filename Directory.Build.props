@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
+    <OpsDockModernCapture Condition="'$(OpsDockModernCapture)' == ''">true</OpsDockModernCapture>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>14.0</LangVersion>
