@@ -1,10 +1,13 @@
 # Изменения OpsDock
 
-## [2.0.1 Consumer RC](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-consumer-rc)
+## [OpsDock 2.0](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-consumer-rc)
 
 - Показ выбранного окна и разрешение управления теперь в одном интерфейсе.
 - Кадры передаются по запросу. На поддерживаемых версиях Windows доступна настройка оптимизации захвата.
 - Добавлены темы, цветовые акценты, выбор языка и статистика операций.
 - Основной файл для скачивания: `OpsDock-Setup.exe`. Чистая установка и удаление проверены в Windows Sandbox.
 
-[Предыдущая тестовая сборка RC6](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-rc6-complete-r3)
+## [OpsDock 1.0](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-rc6-complete-r3)
+
+- Первая панель OpsDock для Desktop Commander: состояние подключения, действия с окнами и «Пульт ПК».
+- Версия распространялась в ZIP. Для новых установок рекомендуем OpsDock 2.0.
