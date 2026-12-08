@@ -1,11 +1,31 @@
+# Build and local package output
 **/bin/
 **/obj/
 .vs/
 **/TestResults/
 **/node_modules/
+artifacts/
+consumer-payload/
+release/
 *.user
+*.suo
+*.exe
+*.zip
+
+# Local state and logs
+.env*
 *.db
+*.sqlite*
 *.log
-*.pfx
+*.jsonl
+!tests/OpsDock.AgentBridge.Tests/Fixtures/tool-history.valid.jsonl
 *.pem
-.env
+*.pfx
+Settings.json
+UsageSnapshot.json
+UsageHistory.json
+StartupDisabledBackup.json
+Diagnostics-*.txt
+**/.desktop-commander-device/
+pult-*.json
+backups/

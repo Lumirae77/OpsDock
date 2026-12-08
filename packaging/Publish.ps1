@@ -2,7 +2,9 @@
 param(
     [ValidateSet('measure', 'framework-dependent', 'self-contained')]
     [string]$Mode = 'measure',
-    [string]$Runtime = 'win-x64'
+    [string]$Runtime = 'win-x64',
+    [switch]$LegacyPreview,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$BridgeInventorySha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +30,9 @@ function Invoke-OpsDockPublish {
     New-Item -ItemType Directory -Force $output | Out-Null
     Write-Host "Publishing $Profile to $output"
     $compression = if ($SelfContained) { 'true' } else { 'false' }
-    & $dotnetCommand publish $project --configuration Release --runtime $Runtime --self-contained $SelfContained --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
+    $appArgs = @("-p:OpsDockConsumer=$((-not $LegacyPreview).ToString().ToLowerInvariant())")
+    if ($BridgeInventorySha256) { $appArgs += "-p:OpsDockBridgeInventorySha256=$BridgeInventorySha256" }
+    & $dotnetCommand publish $project --configuration Release --runtime $Runtime --self-contained $SelfContained --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false @appArgs
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for profile '$Profile' (exit $LASTEXITCODE)." }
     $receiverProject = Join-Path $repoRoot 'ScreenView\Receiver\Receiver.csproj'
     $receiverOutput = Join-Path $output 'Receiver'

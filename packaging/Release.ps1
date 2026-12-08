@@ -1,160 +1,64 @@
 [CmdletBinding()]
 param(
-    [string]$InnoCompilerPath
+    [Parameter(Mandatory)][string]$PayloadPath,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedAppSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedBridgeInventorySha256,
+    [string]$InnoCompilerPath,
+    [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\installer'),
+    [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$publishScript = Join-Path $PSScriptRoot 'Publish.ps1'
-$installerScript = Join-Path $PSScriptRoot 'OpsDock.iss'
-$publishExe = Join-Path $repoRoot 'artifacts\publish\self-contained\OpsDock.App.exe'
-$installerOutput = Join-Path $repoRoot 'artifacts\installer\OpsDock-Setup-2.0.1-x64.exe'
-$releaseRoot = Join-Path $repoRoot 'artifacts\release'
-$version = '2.0.1'
+if (-not (Test-Path -LiteralPath $PayloadPath -PathType Container)) { throw 'Payload directory not found.' }
+$payload = (Resolve-Path -LiteralPath $PayloadPath).ProviderPath.TrimEnd('\')
+foreach ($rel in @('OpsDock.App.exe','Receiver\OpsDock.ScreenReceiver.exe','ScreenBridge\bundle-inventory.json','ScreenBridge\opsdock-frame-companion.mjs','ScreenBridge\opsdock-screen-agent.mjs','ScreenBridge\LICENSE')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payload $rel) -PathType Leaf)) { throw "Payload file missing: $rel" }
+}
+foreach ($rel in @('Assets','ScreenBridge\dist','ScreenBridge\node_modules')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payload $rel) -PathType Container)) { throw "Payload directory missing: $rel" }
+}
+$allowedRoot = @('OpsDock.App.exe','Assets','Receiver','ScreenBridge')
+$unexpected = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object Name -NotIn $allowedRoot)
+if ($unexpected.Count) { throw 'Unexpected files in the root of the payload.' }
+$unsafe = @(Get-ChildItem -LiteralPath $payload -Force -Recurse | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -match '^(\.env(\..+)?|\.desktop-commander-device)$|\.(pfx|pem|db|log|jsonl)$' })
+if ($unsafe.Count) { throw 'Payload contains a link, log, local state or key file.' }
 
-if ([string]::IsNullOrWhiteSpace($InnoCompilerPath)) {
-    if ($env:INNO_SETUP_COMPILER -and (Test-Path $env:INNO_SETUP_COMPILER)) {
-        $InnoCompilerPath = $env:INNO_SETUP_COMPILER
-    }
-    else {
-        $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-        if ($command) {
-            $InnoCompilerPath = $command.Source
-        }
-        else {
-            $candidates = @(
-                (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-                (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
-            ) | Where-Object { $_ -and (Test-Path $_) }
-            if ($candidates.Count -gt 0) { $InnoCompilerPath = $candidates[0] }
-        }
-    }
+$appSha = (Get-FileHash -LiteralPath (Join-Path $payload 'OpsDock.App.exe') -Algorithm SHA256).Hash
+$bridgeSha = (Get-FileHash -LiteralPath (Join-Path $payload 'ScreenBridge\bundle-inventory.json') -Algorithm SHA256).Hash
+if ($appSha -ne $ExpectedAppSha256) { throw 'App SHA-256 does not match the reviewed build.' }
+if ($bridgeSha -ne $ExpectedBridgeInventorySha256) { throw 'Bridge inventory SHA-256 does not match the reviewed build.' }
+if ($VerifyOnly) { Write-Output 'Payload layout and expected fingerprints verified.'; return }
+
+if (-not $InnoCompilerPath) {
+    $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($compiler) { $InnoCompilerPath = $compiler.Source }
+}
+if (-not $InnoCompilerPath -or -not (Test-Path -LiteralPath $InnoCompilerPath -PathType Leaf)) {
+    throw 'Pass -InnoCompilerPath to ISCC.exe.'
+}
+$output = [IO.Path]::GetFullPath($OutputDirectory)
+if ($output.Equals($payload, [StringComparison]::OrdinalIgnoreCase) -or
+    $output.StartsWith(($payload + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Installer output must not be within the payload.'
 }
 
-if (-not $InnoCompilerPath -or -not (Test-Path $InnoCompilerPath)) {
-    throw 'ISCC.exe was not found. Pass -InnoCompilerPath or set INNO_SETUP_COMPILER.'
+$root = Split-Path -Parent $PSScriptRoot
+$icon = Join-Path $root 'OpsDock.Taskbar.ico'
+foreach ($p in @($payload,$output,$icon)) {
+    if ($p -match '["{}\r\n]') { throw 'An installer path contains unsupported characters.' }
 }
-
-Write-Host '0/4 Generating the multi-resolution application icon...'
-& (Join-Path $repoRoot 'BuildOpsDockIcon.ps1')
-
-Write-Host '1/4 Publishing self-contained application...'
-& $publishScript -Mode self-contained
-if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE." }
-if (-not (Test-Path $publishExe)) { throw 'Self-contained executable was not created.' }
-
-Write-Host '2/4 Compiling Windows installer...'
-if (Test-Path $installerOutput) { Remove-Item -LiteralPath $installerOutput -Force }
-& $InnoCompilerPath $installerScript
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE." }
-if (-not (Test-Path $installerOutput)) { throw 'Installer executable was not created.' }
-
-Write-Host '3/4 Creating portable and source archives...'
-New-Item -ItemType Directory -Force $releaseRoot | Out-Null
-foreach ($artifact in @(
-    (Join-Path $releaseRoot "OpsDock-Setup-$version-x64.exe"),
-    (Join-Path $releaseRoot "OpsDock-$version-win-x64.zip"),
-    (Join-Path $releaseRoot "OpsDock-$version-source.zip")
-)) {
-    if (Test-Path $artifact) { Remove-Item -LiteralPath $artifact -Force }
-}
-
-$stagingRoot = Join-Path $env:TEMP ('OpsDock-release-' + [guid]::NewGuid().ToString('N'))
-$portableRoot = Join-Path $stagingRoot "OpsDock-$version-win-x64"
-$sourceRoot = Join-Path $stagingRoot "OpsDock-$version-source"
-New-Item -ItemType Directory -Force $portableRoot, $sourceRoot | Out-Null
-
-try {
-    Copy-Item -LiteralPath $publishExe -Destination $portableRoot
-    $receiverRoot = Join-Path (Split-Path -Parent $publishExe) 'Receiver'
-    $receiverExe = Join-Path $receiverRoot 'OpsDock.ScreenReceiver.exe'
-    if (!(Test-Path -LiteralPath $receiverExe -PathType Leaf)) { throw 'Screen receiver executable is missing.' }
-    Copy-Item -LiteralPath $receiverRoot -Destination (Join-Path $portableRoot 'Receiver') -Recurse
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'OpsDock.ico') -Destination $portableRoot
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $portableRoot
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination (Join-Path $portableRoot 'docs') -Recurse
-
-    $rootFiles = @(
-        '.gitignore',
-        'Directory.Build.props', 'WINDOW-ACTIONS-PREVIEW.md', 'Launch-WindowActionsPreview.cmd',
-        'global.json',
-        'OpsDock.sln',
-        'README.md',
-        'OpsDock.ico',
-        'OpsDock.png',
-        'BuildOpsDockIcon.ps1',
-        'OpsDock.ps1',
-        'OpsDock-Extras.ps1',
-        'StartOpsDock.vbs',
-        'Start-DesktopCommander-Agent.cmd'
-    )
-    foreach ($file in $rootFiles) {
-        $source = Join-Path $repoRoot $file
-        if (Test-Path $source -PathType Leaf) {
-            Copy-Item -LiteralPath $source -Destination $sourceRoot
-        }
-    }
-
-    $excludedDirectories = @('.git', '.vs', 'bin', 'obj', 'artifacts', 'backups', '.superpowers', 'node_modules', '.venv')
-    $excludedFiles = @(
-        'Settings.json',
-        'UsageSnapshot.json',
-        'UsageHistory.json',
-        'StartupDisabledBackup.json',
-        'tool-history.jsonl',
-        'config.json'
-    )
-    $excludedExtensions = @('.log', '.bak', '.tmp', '.db', '.sqlite', '.suo', '.user')
-
-    function Copy-FilteredTree {
-        param([string]$Source, [string]$Destination)
-        New-Item -ItemType Directory -Force $Destination | Out-Null
-        foreach ($item in Get-ChildItem -LiteralPath $Source -Force) {
-            if ($item.PSIsContainer) {
-                if ($excludedDirectories -contains $item.Name) { continue }
-                Copy-FilteredTree -Source $item.FullName -Destination (Join-Path $Destination $item.Name)
-                continue
-            }
-            if ($excludedFiles -contains $item.Name) { continue }
-            if ($excludedExtensions -contains $item.Extension.ToLowerInvariant()) { continue }
-            Copy-Item -LiteralPath $item.FullName -Destination $Destination
-        }
-    }
-
-    foreach ($directory in @('src', 'tests', 'docs', 'packaging', 'WindowActions', 'VoiceActions', 'WindowsShell', 'ScreenView')) {
-        Copy-FilteredTree -Source (Join-Path $repoRoot $directory) -Destination (Join-Path $sourceRoot $directory)
-    }
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $portableZip = Join-Path $releaseRoot "OpsDock-$version-win-x64.zip"
-    $sourceZip = Join-Path $releaseRoot "OpsDock-$version-source.zip"
-    [System.IO.Compression.ZipFile]::CreateFromDirectory(
-        $portableRoot, $portableZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
-    [System.IO.Compression.ZipFile]::CreateFromDirectory(
-        $sourceRoot, $sourceZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
-
-    $releaseInstaller = Join-Path $releaseRoot "OpsDock-Setup-$version-x64.exe"
-    Copy-Item -LiteralPath $installerOutput -Destination $releaseInstaller
-
-    $sumPath = Join-Path $releaseRoot 'SHA256SUMS.txt'
-    $existingSums = @()
-    if (Test-Path $sumPath) {
-        $existingSums = @(Get-Content -LiteralPath $sumPath | Where-Object { $_ -notlike "*$version*" })
-    }
-    $hashLines = @(
-        "SHA256  OpsDock-Setup-$version-x64.exe  $((Get-FileHash $releaseInstaller -Algorithm SHA256).Hash)",
-        "SHA256  OpsDock-$version-win-x64.zip  $((Get-FileHash $portableZip -Algorithm SHA256).Hash)",
-        "SHA256  OpsDock-$version-source.zip  $((Get-FileHash $sourceZip -Algorithm SHA256).Hash)"
-    )
-    Set-Content -LiteralPath $sumPath -Value @($existingSums + $hashLines) -Encoding ASCII
-
-    Write-Host '4/4 Release artifacts:'
-    Get-ChildItem -LiteralPath $releaseRoot -File |
-        Select-Object Name, Length, @{Name='SizeMiB';Expression={[math]::Round($_.Length / 1MB, 1)}} |
-        Format-Table -AutoSize
-}
-finally {
-    if (Test-Path $stagingRoot) {
-        Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
+$setup = Join-Path $output 'OpsDock-Setup.exe'
+$checksums = Join-Path $output 'SHA256SUMS.txt'
+if ((Test-Path -LiteralPath $setup) -or (Test-Path -LiteralPath $checksums)) { throw 'Use an empty output directory; existing artifacts will not be overwritten.' }
+[IO.Directory]::CreateDirectory($output) | Out-Null
+$template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'OpsDock-Consumer-QA.iss'))
+if (!$template.Contains('..\consumer-payload\*') -or !$template.Contains('..\OpsDock.Taskbar.ico')) { throw 'Unexpected Inno Setup template.' }
+$spec = Join-Path $output 'OpsDock-Consumer.iss'
+if (Test-Path -LiteralPath $spec) { throw 'The output directory already contains an installer specification.' }
+$template = $template.Replace('..\consumer-payload\*', ($payload + '\*')).Replace('..\OpsDock.Taskbar.ico', $icon)
+[IO.File]::WriteAllText($spec, $template, [Text.UTF8Encoding]::new($true))
+& $InnoCompilerPath ('/O' + $output) $spec
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Inno Setup did not create an installer.' }
+$sha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($checksums, ($sha + '  OpsDock-Setup.exe' + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
+Get-Item -LiteralPath $setup,$checksums
