@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install .NET from global.json
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14c95bf1 # v5
+        uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
       - name: Run solution tests
