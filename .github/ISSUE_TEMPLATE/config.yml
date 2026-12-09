@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Первый запуск и ограничения
+    url: https://github.com/Lumirae77/OpsDock/blob/main/docs/getting-started.md
+    about: Проверьте подключение Desktop Commander и доступные сценарии показа.
+  - name: Сообщить о проблеме безопасности приватно
+    url: https://github.com/Lumirae77/OpsDock/security/advisories/new
+    about: Не публикуйте детали уязвимости в открытых Issues.

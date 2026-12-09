@@ -1,5 +1,7 @@
 # Версии OpsDock
 
+[Какая сборка стоит за каждым релизом](docs/releases.md).
+
 ## [OpsDock 2.0](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-consumer-rc)
 
 - Покажи ChatGPT окно Windows или выбранный монитор вместо ручной пересылки скриншотов.

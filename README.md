@@ -8,7 +8,7 @@
 
 Нужно показать два окна рядом? Выбери монитор. Нужно, чтобы помощник сам прокрутил страницу? Разреши действие отдельно для окна браузера.
 
-**[Скачать для Windows](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-consumer-rc)** · [Быстрый старт](#быстрый-старт) · [Что изменилось](CHANGELOG.md)
+**[Скачать для Windows](https://github.com/Lumirae77/OpsDock/releases/tag/v2.0.1-consumer-rc)** · [Быстрый старт](#быстрый-старт) · [Что изменилось](CHANGELOG.md) · [Релизы и теги](docs/releases.md)
 
 ## Два разных разрешения
 
