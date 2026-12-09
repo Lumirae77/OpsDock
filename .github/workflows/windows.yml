@@ -27,7 +27,42 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      - name: Run solution tests
-        run: dotnet test OpsDock.sln -c Release -m:1
+      # Match a normal Windows desktop launch: .NET checks the owner of the
+      # local named pipe, which can differ from the user in an elevated token.
+      - name: Run solution tests as a standard Windows user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'opsdock-ci-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+          $password = ConvertTo-SecureString ('Aa9!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
+          $account = New-LocalUser -Name $name -Password $password
+          try {
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
+            & icacls $env:GITHUB_WORKSPACE /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant test workspace access.' }
+            $dotnet = (Get-Command dotnet.exe).Source.Replace("'", "''")
+            $workspace = $env:GITHUB_WORKSPACE.Replace("'", "''")
+            $body = @"
+          `$ErrorActionPreference = 'Stop'
+          `$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (`$identity.User.Value -ne `$identity.Owner.Value) { throw 'Test process is not using a standard user token.' }
+          Set-Location -LiteralPath '$workspace'
+          & '$dotnet' test OpsDock.sln -c Release -m:1
+          exit `$LASTEXITCODE
+          "@
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+            $stdout = Join-Path $env:RUNNER_TEMP "$name.stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$name.stderr.log"
+            $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
+            $proc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+              -Credential $credential -LoadUserProfile -WorkingDirectory $env:GITHUB_WORKSPACE `
+              -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded `
+              -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+            if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
+            if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr }
+            if ($proc.ExitCode -ne 0) { throw "Windows tests exited with code $($proc.ExitCode)." }
+          } finally {
+            Remove-LocalUser -Name $name
+          }
       - name: Build consumer app
         run: dotnet build src/OpsDock.App/OpsDock.App.csproj -c Release -p:OpsDockConsumer=true
