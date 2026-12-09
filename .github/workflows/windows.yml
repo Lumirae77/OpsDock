@@ -27,43 +27,68 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      # Match a normal Windows desktop launch: .NET checks the owner of the
-      # local named pipe, which can differ from the user in an elevated token.
+      # A normal desktop process is not elevated. .NET's CurrentUserOnly
+      # pipe check can reject a connection when the elevated token owner differs.
       - name: Run solution tests as a standard Windows user
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $name = 'opsdock-ci-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-          $password = ConvertTo-SecureString ('Aa9!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
-          $account = New-LocalUser -Name $name -Password $password
+          $password = 'Aa9!' + [guid]::NewGuid().ToString('N')
+          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+          $account = New-LocalUser -Name $name -Password $securePassword
+          $task = $null
+          $log = Join-Path $env:GITHUB_WORKSPACE ".$name.log"
+          $result = Join-Path $env:GITHUB_WORKSPACE ".$name.result"
           try {
             Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
             & icacls $env:GITHUB_WORKSPACE /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant test workspace access.' }
             $dotnet = (Get-Command dotnet.exe).Source.Replace("'", "''")
             $workspace = $env:GITHUB_WORKSPACE.Replace("'", "''")
-            $log = Join-Path $env:GITHUB_WORKSPACE ".$name.log"
             $logArgument = $log.Replace("'", "''")
+            $resultArgument = $result.Replace("'", "''")
             $body = @"
           `$ErrorActionPreference = 'Stop'
-          `$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          if (`$identity.User.Value -ne `$identity.Owner.Value) { throw 'Test process is not using a standard user token.' }
-          Set-Location -LiteralPath '$workspace'
-          & '$dotnet' test OpsDock.sln -c Release -m:1 *> '$logArgument'
-          exit `$LASTEXITCODE
+          `$code = 1
+          try {
+            `$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            if (`$identity.User.Value -ne `$identity.Owner.Value) { throw 'Expected a standard Windows user token.' }
+            Set-Location -LiteralPath '$workspace'
+            & '$dotnet' test OpsDock.sln -c Release -m:1 *> '$logArgument'
+            `$code = `$LASTEXITCODE
+          } catch {
+            `$_ | Out-String | Add-Content -LiteralPath '$logArgument'
+          } finally {
+            [IO.File]::WriteAllText('$resultArgument.tmp', [string]`$code)
+            [IO.File]::Move('$resultArgument.tmp', '$resultArgument')
+          }
+          exit `$code
           "@
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
-            $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
-            $proc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-              -Credential $credential -LoadUserProfile -WorkingDirectory $env:GITHUB_WORKSPACE `
-              -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded `
-              -WindowStyle Hidden -Wait -PassThru
-            if (Test-Path -LiteralPath $log) {
-              Get-Content -LiteralPath $log
-              Remove-Item -LiteralPath $log
+            $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+              -Argument "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $env:GITHUB_WORKSPACE
+            $task = Register-ScheduledTask -TaskName $name -Action $action -User "$env:COMPUTERNAME\$name" `
+              -Password $password -RunLevel Limited
+            Start-ScheduledTask -TaskName $name
+            $deadline = (Get-Date).AddMinutes(8)
+            while (!(Test-Path -LiteralPath $result) -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 2
+              if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { break }
             }
-            if ($proc.ExitCode -ne 0) { throw "Windows tests exited with code $($proc.ExitCode)." }
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+            if (!(Test-Path -LiteralPath $result)) {
+              $taskResult = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+              throw "Standard-user test process returned no result (Task Scheduler: $taskResult)."
+            }
+            $code = [int](Get-Content -LiteralPath $result -Raw)
+            if ($code -ne 0) { throw "Windows tests exited with code $code." }
           } finally {
+            if ($task) {
+              Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+              Unregister-ScheduledTask -TaskName $name -Confirm:$false
+            }
+            Remove-Item -LiteralPath $log, $result, "$result.tmp" -ErrorAction SilentlyContinue
             Remove-LocalUser -Name $name
           }
       - name: Build consumer app
