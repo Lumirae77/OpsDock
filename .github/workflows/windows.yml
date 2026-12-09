@@ -68,13 +68,17 @@ jobs:
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
             $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
               -Argument "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $env:GITHUB_WORKSPACE
-            $task = Register-ScheduledTask -TaskName $name -Action $action -User "$env:COMPUTERNAME\$name" `
+            $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+              -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 8)
+            $task = Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -User "$env:COMPUTERNAME\$name" `
               -Password $password -RunLevel Limited
             Start-ScheduledTask -TaskName $name
             $deadline = (Get-Date).AddMinutes(8)
             while (!(Test-Path -LiteralPath $result) -and (Get-Date) -lt $deadline) {
               Start-Sleep -Seconds 2
-              if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { break }
+              $state = (Get-ScheduledTask -TaskName $name).State
+              $last = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+              if ($state -ne 'Running' -and $last -notin 267009, 267011, 267045) { break }
             }
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
             if (!(Test-Path -LiteralPath $result)) {
