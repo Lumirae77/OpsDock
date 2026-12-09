@@ -42,24 +42,26 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant test workspace access.' }
             $dotnet = (Get-Command dotnet.exe).Source.Replace("'", "''")
             $workspace = $env:GITHUB_WORKSPACE.Replace("'", "''")
+            $log = Join-Path $env:GITHUB_WORKSPACE ".$name.log"
+            $logArgument = $log.Replace("'", "''")
             $body = @"
           `$ErrorActionPreference = 'Stop'
           `$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
           if (`$identity.User.Value -ne `$identity.Owner.Value) { throw 'Test process is not using a standard user token.' }
           Set-Location -LiteralPath '$workspace'
-          & '$dotnet' test OpsDock.sln -c Release -m:1
+          & '$dotnet' test OpsDock.sln -c Release -m:1 *> '$logArgument'
           exit `$LASTEXITCODE
           "@
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
-            $stdout = Join-Path $env:RUNNER_TEMP "$name.stdout.log"
-            $stderr = Join-Path $env:RUNNER_TEMP "$name.stderr.log"
             $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
             $proc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
               -Credential $credential -LoadUserProfile -WorkingDirectory $env:GITHUB_WORKSPACE `
               -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded `
-              -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
-            if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
-            if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr }
+              -WindowStyle Hidden -Wait -PassThru
+            if (Test-Path -LiteralPath $log) {
+              Get-Content -LiteralPath $log
+              Remove-Item -LiteralPath $log
+            }
             if ($proc.ExitCode -ne 0) { throw "Windows tests exited with code $($proc.ExitCode)." }
           } finally {
             Remove-LocalUser -Name $name
