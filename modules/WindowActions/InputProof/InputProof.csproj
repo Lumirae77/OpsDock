@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms><NoWarn>$(NoWarn);WFO0003</NoWarn>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <ApplicationManifest>..\..\src\OpsDock.App\CursorPreview.manifest</ApplicationManifest>
+    <ApplicationManifest>..\..\..\src\OpsDock.App\CursorPreview.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="..\Wpf\Wpf.csproj" /><ProjectReference Include="../../WindowsShell/Windows/Windows.csproj" /></ItemGroup>
 </Project>

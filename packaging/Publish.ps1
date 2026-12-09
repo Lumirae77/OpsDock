@@ -34,7 +34,7 @@ function Invoke-OpsDockPublish {
     if ($BridgeInventorySha256) { $appArgs += "-p:OpsDockBridgeInventorySha256=$BridgeInventorySha256" }
     & $dotnetCommand publish $project --configuration Release --runtime $Runtime --self-contained $SelfContained --output $output -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false @appArgs
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for profile '$Profile' (exit $LASTEXITCODE)." }
-    $receiverProject = Join-Path $repoRoot 'ScreenView\Receiver\Receiver.csproj'
+    $receiverProject = Join-Path $repoRoot 'modules\ScreenView\Receiver\Receiver.csproj'
     $receiverOutput = Join-Path $output 'Receiver'
     & $dotnetCommand publish $receiverProject --configuration Release --runtime $Runtime --self-contained $SelfContained --output $receiverOutput -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $receiverOutput 'OpsDock.ScreenReceiver.exe') -PathType Leaf)) {

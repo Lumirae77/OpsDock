@@ -22,6 +22,8 @@ public static class OpsDockGlassBadge {
   return tile;
  }
  public static void Generate(string root) {
+  root = Path.Combine(root, "assets", "brand");
+  Directory.CreateDirectory(root);
   int[] dims={16,20,24,32,40,48,64,96,128,256};
   byte[][] frames=new byte[dims.Length][];
   if(!File.Exists(Path.Combine(root,"OpsDock.png")))

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="300" viewBox="0 0 1120 300" role="img" aria-labelledby="title description">
+  <title id="title">OpsDock 2.0 — Покажи, не объясняй</title>
+  <desc id="description">Тёмная обложка OpsDock с зелёным стеклянным бликом и двумя серебряными дугами.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#181d26"/><stop offset="1" stop-color="#0b1016"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#4bb9a5" stop-opacity=".29"/><stop offset="1" stop-color="#4bb9a5" stop-opacity="0"/></radialGradient>
+    <linearGradient id="metal" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#fcfeff"/><stop offset=".45" stop-color="#9eb8c9"/><stop offset="1" stop-color="#536e83"/></linearGradient>
+    <linearGradient id="trace" x2="1"><stop stop-color="#8cf0dc" stop-opacity="0"/><stop offset=".5" stop-color="#86dbc9" stop-opacity=".34"/><stop offset="1" stop-color="#4bb9a5" stop-opacity="0"/></linearGradient>
+    <clipPath id="frame"><rect width="1120" height="300" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#background)" d="M0 0h1120v300H0z"/>
+    <ellipse cx="898" cy="142" rx="344" ry="226" fill="url(#halo)"/>
+    <g fill="none" stroke="url(#trace)">
+      <path d="M-70 345C238 254 512 316 734 223s286-138 465-115"/>
+      <path d="M-55 358C245 275 525 333 745 241s287-130 451-105" opacity=".66"/>
+      <path d="M476 324C669 246 725 172 842 147s230 2 330-110" opacity=".46"/>
+    </g>
+    <g transform="translate(884 151)" fill="none" stroke-linecap="round">
+      <path d="M-76 21A79 79 0 0 1 36-70a71 71 0 0 1 37 44" stroke="#01060a" stroke-width="23" opacity=".6" transform="translate(2 5)"/>
+      <path d="M76-19A79 79 0 0 1-36 70a71 71 0 0 1-37-44" stroke="#01060a" stroke-width="23" opacity=".6" transform="translate(2 5)"/>
+      <path d="M-76 21A79 79 0 0 1 36-70a71 71 0 0 1 37 44M76-19A79 79 0 0 1-36 70a71 71 0 0 1-37-44" stroke="url(#metal)" stroke-width="16"/>
+    </g>
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <text x="68" y="71" font-size="17" font-weight="700" letter-spacing="3.3" fill="#9bdccc">OPSDOCK&#160; / &#160;2.0</text>
+      <text x="63" y="145" font-size="56" font-weight="700" letter-spacing="-1.7" fill="#f3f6f7">Покажи, не объясняй.</text>
+      <text x="68" y="207" font-size="22" fill="#adc0cb">Показ экрана Windows для ChatGPT</text>
+      <text x="68" y="250" font-size="14" font-weight="600" letter-spacing="1.7" fill="#8b9ca9">ЧЕРЕЗ DESKTOP COMMANDER</text>
+    </g>
+  </g>
+  <rect x=".5" y=".5" width="1119" height="299" rx="26" fill="none" stroke="#ffffff" stroke-opacity=".13"/>
+</svg>

@@ -43,7 +43,7 @@ if ($output.Equals($payload, [StringComparison]::OrdinalIgnoreCase) -or
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$icon = Join-Path $root 'OpsDock.Taskbar.ico'
+$icon = Join-Path $root 'assets\brand\OpsDock.Taskbar.ico'
 foreach ($p in @($payload,$output,$icon)) {
     if ($p -match '["{}\r\n]') { throw 'An installer path contains unsupported characters.' }
 }
@@ -52,10 +52,10 @@ $checksums = Join-Path $output 'SHA256SUMS.txt'
 if ((Test-Path -LiteralPath $setup) -or (Test-Path -LiteralPath $checksums)) { throw 'Use an empty output directory; existing artifacts will not be overwritten.' }
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'OpsDock-Consumer-QA.iss'))
-if (!$template.Contains('..\consumer-payload\*') -or !$template.Contains('..\OpsDock.Taskbar.ico')) { throw 'Unexpected Inno Setup template.' }
+if (!$template.Contains('..\consumer-payload\*') -or !$template.Contains('..\assets\brand\OpsDock.Taskbar.ico')) { throw 'Unexpected Inno Setup template.' }
 $spec = Join-Path $output 'OpsDock-Consumer.iss'
 if (Test-Path -LiteralPath $spec) { throw 'The output directory already contains an installer specification.' }
-$template = $template.Replace('..\consumer-payload\*', ($payload + '\*')).Replace('..\OpsDock.Taskbar.ico', $icon)
+$template = $template.Replace('..\consumer-payload\*', ($payload + '\*')).Replace('..\assets\brand\OpsDock.Taskbar.ico', $icon)
 [IO.File]::WriteAllText($spec, $template, [Text.UTF8Encoding]::new($true))
 & $InnoCompilerPath ('/O' + $output) $spec
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Inno Setup did not create an installer.' }
