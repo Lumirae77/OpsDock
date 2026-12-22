@@ -16,6 +16,8 @@ const ref={type:'string',minLength:1,maxLength:128,pattern:'^[A-Za-z0-9._:-]+$'}
 const schema=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
 const kinds=['invoke','toggle','select','expand','collapse','scroll_up','scroll_down','set_text'];
 const reportKinds=['message','question','clarification','action'];
+const launchUrls=['https://www.youtube.com/','https://music.yandex.ru/'];
+const launchTool={name:'semantic_open_url',title:'Open locally approved website',description:'Open one of the two exact HTTPS website roots only with a separate locally armed single-use launch grant. Does not grant access to the browser or guarantee that the page loaded. No retry on uncertain delivery.',inputSchema:schema({url:{type:'string',enum:launchUrls}},['url']),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}};
 export const tools=[
  ['status','Read scoped session status',empty],['start','Start only explicitly armed scope',empty],
  ['observe','Read permitted UIA elements; refresh before action',empty],['frame','Screen frames disabled in this release',empty],
@@ -28,6 +30,7 @@ function valid(op,a){
  const refValid=typeof a?.ref==='string'&&/^[A-Za-z0-9._:-]{1,128}$/.test(a.ref);
  const plain=(s,n)=>typeof s==='string'&&s.trim().length>0&&s.length<=n&&!/[\p{Cc}\p{Cf}\p{Cs}]/u.test(s);
  if(['status','start','observe','frame','stop'].includes(op))return object(a)&&!Object.keys(a).length;
+ if(op==='open_url')return exact(a,'url')&&launchUrls.includes(a.url);
  if(op==='point')return exact(a,'ref')&&refValid;
  if(op==='report')return exact(a,'kind,text')&&reportKinds.includes(a.kind)&&plain(a.text,512);
  if(op==='action')return refValid&&kinds.includes(a.kind)&&(a.kind==='set_text'?exact(a,'kind,ref,text')&&plain(a.text,1024):exact(a,'kind,ref'));
@@ -41,13 +44,13 @@ export function configFromEnv(env){
     !opaque(env.OPSDOCK_CODE_PEPPER)||!['ES256','RS256'].includes(env.OPSDOCK_JWT_ALG))throw Error('unconfigured');
  return {origin,issuer:env.SUPABASE_URL+'/auth/v1',mcp:origin+'/mcp',enroll:origin+'/enroll',
    mcpClient:env.OPSDOCK_MCP_CLIENT,nativeClient:env.OPSDOCK_ENROLL_CLIENT,alg:env.OPSDOCK_JWT_ALG,
-   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true'};
+   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true'};
 }
 const signatures={
  session_active:'uuid,uuid,uuid,text',current_lease:'uuid,uuid,uuid',
  device_begin:'text,bytea,bytea,bytea',device_claim:'uuid,uuid,uuid,bytea,bytea',
  device_poll:'text,bytea,text,bytea',device_cancel:'text,bytea',device_arm:'text,bytea,text,bytea,bytea',
- device_revoke:'text,bytea',submit:'uuid,uuid,uuid,text,text,jsonb',
+ device_arm_launch:'text,bytea,text,bytea,bytea,text',device_revoke:'text,bytea',submit:'uuid,uuid,uuid,text,text,jsonb',
  take:'text,bytea',complete:'text,bytea,text,jsonb',result:'uuid,uuid,uuid,text,text',revoke_agent:'text,bytea'
 };
 export function dbFromEnv(env,connect=postgres){
@@ -66,6 +69,8 @@ export function dbFromEnv(env,connect=postgres){
  };
 }
 export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.issuer+'/.well-known/jwks.json'))){
+ const availableTools=config.launchEnabled===true?[...tools,launchTool]:tools;
+ const instructions=config.launchEnabled===true?'For explicit computer actions only, read semantic_status first. Idle requires local preparation. Start only an armed scope. For website launch use semantic_open_url only with a separate local launch-only grant for the exact URL; no browser access is granted. OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Stop on request or completion. Web frames disabled.':'Use only a locally armed scope. Frame disabled. No retries.';
  const metadata=config.origin+'/.well-known/oauth-protected-resource/mcp';
  const reply=(status,body,headers={})=>({status,body,headers:{'Cache-Control':'no-store','Content-Type':'application/json',...headers}});
  const unauth=()=>reply(401,{error:'access_denied'},{'WWW-Authenticate':'Bearer resource_metadata="'+metadata+'"'});
@@ -108,6 +113,14 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
       if(status==='authorization_pending'||status==='slow_down')return reply(200,{status,interval:2});
       return reply(403,{error:'denied'});
     }
+    if(path==='/device/arm-launch'){
+      if(config.launchEnabled!==true)return reply(503,{error:'launch_not_provisioned'});
+      if(!opaque(token)||!opaque(body.device_id)||!exact(body,'device_id,arm_nonce,url'))return unauth();
+      if(!opaque(body.arm_nonce)||!launchUrls.includes(body.url))return reply(400,{error:'invalid'});
+      const lease=hex(),agent_token=hex();
+      if(!await db('device_arm_launch',[body.device_id,hash(token),lease,hash(body.arm_nonce),hash(agent_token),body.url]))return unauth();
+      return reply(200,{lease,agent_token,expires_in:120});
+    }
     if(path==='/device/arm'||path==='/device/revoke'){
       if(!opaque(token)||!opaque(body.device_id)||!exact(body,path.endsWith('/arm')?'device_id,arm_nonce':'device_id'))return unauth();
       if(path.endsWith('/revoke'))return await db('device_revoke',[body.device_id,hash(token)])?reply(200,{ok:true}):unauth();
@@ -135,12 +148,12 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const content=(x)=>rpc({isError:x.ok!==true,content:[{type:'text',text:JSON.stringify(x)}]});
     if(body.jsonrpc!=='2.0'||typeof body.method!=='string')return err(-32600,'invalid');
     if(!Object.hasOwn(body,'id'))return {status:202,body:null,headers:{'Cache-Control':'no-store'}};
-    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions:'Use only a locally armed scope. Frame disabled. No retries.'});
+    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions});
     if(body.method==='ping')return rpc({});
-    if(body.method==='tools/list')return rpc({tools});
+    if(body.method==='tools/list')return rpc({tools:availableTools});
     if(body.method!=='tools/call')return err(-32601,'unknown method');
     const op=body.params?.name?.slice(9),a=body.params?.arguments??{};
-    if(!tools.some(x=>x.name===body.params?.name)||!valid(op,a))return err(-32602,'invalid arguments');
+    if(!availableTools.some(x=>x.name===body.params?.name)||!valid(op,a))return err(-32602,'invalid arguments');
     if(op==='frame')return content({ok:false,status:'frame_disabled'});
     const lease=await db('current_lease',who);
     if(!lease)return content({ok:op==='status'||op==='stop',status:'idle'});

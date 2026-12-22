@@ -40,6 +40,7 @@ begin
  -- Isolated launch-only prototype. Ordinary leases cannot launch; launch leases cannot observe/control windows.
  if l.capability='launch-only' then
    if o not in ('status','start','open_url','stop') then return 'denied';end if;
+   if o='start' and l.launch_used then return 'denied';end if;
    if o='open_url' and (not l.launch_started or l.launch_used or
         (select count(*) from pg_catalog.jsonb_object_keys(p_request))<>2 or
         p_request->>'url' is distinct from l.launch_uri) then return 'denied';end if;
