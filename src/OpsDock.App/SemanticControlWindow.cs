@@ -44,10 +44,21 @@ internal sealed class SemanticControlWindow : Window
     private readonly W.StackPanel pairingCodePanel=new(){Orientation=W.Orientation.Horizontal,Visibility=Visibility.Collapsed,Margin=new(0,4,0,4)};
     private readonly W.TextBox pairingCode=new(){IsReadOnly=true,MinWidth=128,MinHeight=34,FontSize=18,FontWeight=FontWeights.SemiBold,Padding=new(8,4,8,4),Margin=new(0,0,8,0),VerticalContentAlignment=System.Windows.VerticalAlignment.Center};
     private readonly W.Button pairingCopy=new(){MinHeight=34,Padding=new(10,6,10,6)};
+    private readonly W.StackPanel browserPanel=new(){Visibility=Visibility.Collapsed};
+    private readonly W.TextBox pairingAddress=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,4),Padding=new(8,5,8,5)};
+    private Uri? verificationUri;
+#if OPSDOCK_CONSUMER_VALIDATION
+    private Func<System.Net.Http.HttpClient>? qaLinkClient;
+    private Action<Uri>? qaBrowserOpen;
+#endif
     private readonly W.TextBlock selection = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.TextBlock scopeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.Button refresh, start, arm, stop, observe, execute, copy, copyConfig;
-    private readonly W.Border connectionCard;
+    private readonly W.Border connectionCard, scopeSurface;
+    private readonly W.StackPanel webSetup=new();
+    private readonly W.StackPanel webSettings=new();
+    private W.Expander? webHelp;
+    private W.TextBlock? connectionTitle, setupHint;
     private readonly Uri? webOrigin=ReadWebOrigin();
     private PersistentDeviceBinding? webDevice;
     private CancellationTokenSource? linkStop;
@@ -63,8 +74,7 @@ internal sealed class SemanticControlWindow : Window
     {
         if(webOrigin is null || linkDevice is null || unlinkDevice is null || deviceStatus is null)return;
         bool linked=webDevice is { } binding&&PersistentDeviceClient.Valid(binding,webOrigin);
-        linkDevice.Content=linkStop is not null?T("Отмена","Cancel"):linked?T("Привязать заново","Relink device"):T("Привязать этот компьютер","Link this computer");
-        linkDevice.IsEnabled=!exists;
+    linkDevice.IsEnabled=!exists;
         unlinkDevice.IsEnabled=!exists&&linkStop is null&&linked;
         deviceStatus.Text=linked?T("Компьютер привязан","Computer linked"):T("Компьютер не привязан","Computer not linked");
     }
@@ -133,7 +143,7 @@ internal sealed class SemanticControlWindow : Window
         assistantMode.ItemsSource=new[]{T("ChatGPT","ChatGPT"),T("Локальный OpsDock · голос","Local OpsDock · voice")};
         assistantMode.SelectedIndex=localVoice?1:0;
         AutomationProperties.SetAutomationId(assistantMode,"SemanticAssistantMode");
-        assistantMode.Margin=new(0,0,0,6); scopeCard.Children.Add(assistantMode);
+        assistantMode.Margin=new(0,0,0,10); body.Children.Add(assistantMode);
         scopeMode.ItemsSource = new[] { T("Одно окно","One window"), T("Несколько окон","Multiple windows"), T("Монитор","Monitor"), T("Весь рабочий стол","Entire desktop") };
         scopeMode.SelectedIndex=0;
         AutomationProperties.SetAutomationId(scopeMode,"SemanticScopeMode");
@@ -158,14 +168,15 @@ internal sealed class SemanticControlWindow : Window
         stop.SetResourceReference(W.Control.BackgroundProperty,"DangerBackgroundBrush");
         stop.SetResourceReference(W.Control.ForegroundProperty,"DangerBrush");
         stop.SetResourceReference(W.Control.BorderBrushProperty,"DangerBrush");
-        scopeCard.Children.Add(Row(refresh,start,arm,stop));
+        start.MinHeight=44;arm.MinHeight=44;start.Margin=arm.Margin=new Thickness(0,7,0,5);
+        scopeCard.Children.Add(start);scopeCard.Children.Add(arm);
+        scopeCard.Children.Add(Row(refresh,stop));
         var connection = new W.StackPanel();
-        connection.Children.Add(Heading(T("Подключить ChatGPT", "Connect ChatGPT")));
-        var setupHint=new W.TextBlock{Text=webOrigin is null?
+        connectionTitle=Heading(T("Подключить ChatGPT","Connect ChatGPT")); connection.Children.Add(connectionTitle);
+        setupHint=new W.TextBlock{Text=webOrigin is null?
             T("Веб-сервис пока не настроен. Эта тестовая сборка не подключается к обычному чату в браузере.",
             "The web service is not configured. This test build cannot connect to ordinary web chat."):
-            T("Один раз добавь OpsDock в плагины. Управляй прямо через ChatGPT, без запуска Codex.",
-            "Add OpsDock to plugins once. Control directly in ChatGPT, without launching Codex."),
+            T("Войди в браузере, чтобы привязать этот компьютер. Управление не начнётся автоматически.","Sign in in your browser to link this computer. Control does not start automatically."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,8)};
         setupHint.ToolTip=T("Лимиты зависят от тарифа и модели ChatGPT.","Usage limits depend on your ChatGPT plan and model.");
         setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(setupHint);
@@ -183,9 +194,14 @@ internal sealed class SemanticControlWindow : Window
             deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(deviceStatus);
             linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>LinkWebDeviceAsync(origin));
             unlinkDevice=Button(T("Отвязать","Unlink"),"SemanticUnlinkDevice",()=>UnlinkWebDeviceAsync(origin));
-            linkDevice.ClearValue(StyleProperty);
-            connection.Children.Add(Row(linkDevice,unlinkDevice));
-            connection.Children.Add(add);
+            linkDevice.ClearValue(StyleProperty);linkDevice.MinHeight=44;linkDevice.Margin=new Thickness(0,6,0,6);
+            connection.Children.Add(webSetup);
+            var pluginHelp=new W.TextBlock{Text=T("Добавь OpsDock в плагины ChatGPT один раз, если ещё не добавил. Codex запускать не нужно.", "Add OpsDock to your ChatGPT plugins once, if you have not done so. No need to launch Codex."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
+            pluginHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
+            webSettings.Children.Add(pluginHelp);
+            webSettings.Children.Add(add);
+            webSettings.Children.Add(unlinkDevice);
+
         }
         connection.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
@@ -202,6 +218,23 @@ internal sealed class SemanticControlWindow : Window
         pairingCopy.Click+=(_,_)=>CopyPairingCode();
         pairingCodePanel.Children.Add(pairingCode);pairingCodePanel.Children.Add(pairingCopy);
         connection.Children.Add(pairingCodePanel);
+        pairingAddress.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
+        pairingAddress.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+        pairingAddress.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
+        pairingAddress.GotKeyboardFocus+=(_,_)=>pairingAddress.SelectAll();
+        AutomationProperties.SetAutomationId(pairingAddress,"SemanticPairingAddress");
+        browserPanel.Children.Add(pairingAddress);
+        var reopen=Button(T("Открыть в браузере","Open browser"),"SemanticPairingOpen",()=>{OpenPairingPage();return Task.CompletedTask;});
+        var copyAddress=Button(T("Копировать ссылку","Copy link"),"SemanticPairingCopyAddress",()=>{
+            if(verificationUri is not null)System.Windows.Clipboard.SetText(verificationUri.AbsoluteUri);
+            return Task.CompletedTask;});
+        browserPanel.Children.Add(Row(reopen,copyAddress));connection.Children.Add(browserPanel);
+        if(webOrigin is not null)
+        {
+            webHelp=new W.Expander{Header=T("Подключение и помощь","Connection and help"),Content=webSettings,IsExpanded=false,Margin=new(0,6,0,0)};
+            webHelp.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+            connection.Children.Add(webHelp);
+        }
         copy = Button(T("Скопировать команду Codex", "Copy Codex command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
         copyConfig=Button(T("Скопировать данные для ChatGPT Desktop","Copy ChatGPT Desktop setup"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
         copy.ToolTip=T("Команда для Codex: один раз подключает OpsDock в локальном клиенте. Не нужна в обычном ChatGPT.","One-time Codex command for connecting OpsDock locally. Not needed in ordinary ChatGPT.");
@@ -219,9 +252,9 @@ internal sealed class SemanticControlWindow : Window
         var advancedCard=new W.Border{CornerRadius=new(11),BorderThickness=new(1),Padding=new(9,6,9,7),Margin=new(0,5,0,0),Child=localTools};
         advancedCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
         advancedCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
-        connection.Children.Add(advancedCard);
-        connectionCard=Card(connection);body.Children.Add(connectionCard);
-        body.Children.Add(Card(scopeCard));
+        if(webOrigin is null)connection.Children.Add(advancedCard);else webSettings.Children.Add(advancedCard);
+        connectionCard=Card(connection);
+        scopeSurface=Card(scopeCard);body.Children.Add(scopeSurface);body.Children.Add(connectionCard);
         var actions = new W.StackPanel();
         actions.Children.Add(Heading(T("3. Элементы и действия", "3. Controls and actions")));
         observe = Button(T("Обновить элементы", "Refresh controls"), "SemanticObserve", async () => { await RouteAsync(new("observe"), CancellationToken.None); });
@@ -293,6 +326,7 @@ internal sealed class SemanticControlWindow : Window
     {
         if(!System.IO.Path.IsPathFullyQualified(exe)||!System.IO.File.Exists(exe))
             throw new InvalidOperationException("Synthetic fixture executable missing.");
+        await VerifyLinkCtaForQaAsync();
         System.IO.File.Delete(resultPath);
         var info=new ProcessStartInfo(exe) {UseShellExecute=false};
         info.Environment["OPSDOCK_QA_RESULT_FILE"]=resultPath;
@@ -417,7 +451,7 @@ internal sealed class SemanticControlWindow : Window
                 if(System.IO.File.ReadAllText(resultPath)!="2"||IsOk(await SendWireAsync(new("observe"))))
                     throw new InvalidOperationException("Web synthetic count/Stop mismatch.");
             }
-            return "PASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
+            return "PASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
                 "\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
             async Task<System.Text.Json.JsonElement> SendWireAsync(SemanticRequest req)
             {
@@ -478,6 +512,48 @@ internal sealed class SemanticControlWindow : Window
             .TryGetProperty("ok",out var ok)&&ok.ValueKind==System.Text.Json.JsonValueKind.True;
         static string StatusOf(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
             .TryGetProperty("status",out var value)?value.GetString()??"<null>":"<missing>";
+    }
+
+    private async Task VerifyLinkCtaForQaAsync()
+    {
+        if(webOrigin is null||linkDevice is null)return;
+        if(webDevice is not null)throw new InvalidOperationException("QA requires a fresh unlinked profile.");
+        int starts=0,opens=0,cancels=0;bool fail=false;
+        qaBrowserOpen=uri=>{if(uri!=new Uri(webOrigin,"/pair"))throw new InvalidOperationException("Unexpected QA URL.");opens++;};
+        qaLinkClient=()=>new System.Net.Http.HttpClient(new LinkFixtureHttp(req=>{
+            if(req.RequestUri==new Uri(webOrigin,"/device/start"))
+            {
+                starts++;return fail?(503,"{}"):(200,System.Text.Json.JsonSerializer.Serialize(new{request_id=new string('a',64),poll_secret=new string('b',64),user_code="ABCDE-FGHJK",verification_uri=new Uri(webOrigin,"/pair").AbsoluteUri,expires_in=180}));
+            }
+            if(req.RequestUri==new Uri(webOrigin,"/device/poll"))return (200,"{\"status\":\"authorization_pending\",\"interval\":2}");
+            if(req.RequestUri==new Uri(webOrigin,"/device/cancel")){cancels++;return (200,"{\"ok\":true}");}
+            throw new InvalidOperationException("Unexpected QA link request.");
+        }));
+        try
+        {
+            linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
+            for(int i=0;i<50&&pairingCodePanel.Visibility!=Visibility.Visible;i++)await Task.Delay(50);
+            if(starts!=1||opens!=1||pairingCode.Text!="ABCDE-FGHJK"||pairingAddress.Text!=new Uri(webOrigin,"/pair").AbsoluteUri||
+                browserPanel.Visibility!=Visibility.Visible||scopeSurface.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException($"Link CTA regression: starts={starts}, opens={opens}, code visible={pairingCodePanel.Visibility}, scope={scopeSurface.Visibility}.");
+            linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
+            for(int i=0;i<50&&linkStop is not null;i++)await Task.Delay(50);
+            if(linkStop is not null||cancels!=1||pairingCode.Text.Length!=0||browserPanel.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("Link CTA cancellation failed.");
+            fail=true;
+            linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
+            for(int i=0;i<50&&linkStop is not null;i++)await Task.Delay(50);
+            if(starts!=2||opens!=1||linkStop is not null||pairing.Text!=T("Сервер не подтвердил подключение. Повтори попытку.","Server did not confirm connection. Try again."))
+                throw new InvalidOperationException("Link CTA failure was hidden or opened an unvalidated URL.");
+        }
+        finally{linkStop?.Cancel();qaLinkClient=null;qaBrowserOpen=null;}
+    }
+    private sealed class LinkFixtureHttp(Func<System.Net.Http.HttpRequestMessage,(int Status,string Body)> respond):System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage req,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();var r=respond(req);return Task.FromResult(new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)r.Status){RequestMessage=req,Content=new System.Net.Http.StringContent(r.Body,System.Text.Encoding.UTF8,"application/json")});
+        }
     }
 
     private async Task VerifyCursorForQaAsync()
@@ -556,6 +632,21 @@ internal sealed class SemanticControlWindow : Window
     internal void VerifyScopeUiForQa()
     {
         SemanticSessionOverlay.VerifyCompactUiForQa();
+        if(webOrigin is not null && !LocalMode)
+        {
+            ApplyDisclosure(false,false);
+            CaptureDisclosureForQa("unlinked");
+            if(scopeSurface.Visibility!=Visibility.Collapsed||linkDevice?.Parent!=webSetup||webHelp?.IsExpanded!=false)
+                throw new InvalidOperationException("Unlinked web setup must show one main connect action.");
+            ApplyDisclosure(true,false);
+            CaptureDisclosureForQa("linked");
+            if(scopeSurface.Visibility!=Visibility.Visible||linkDevice?.Parent!=webSettings||arm.Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("Linked web setup must show scope with one main arm, and put relink into help.");
+            ApplyDisclosure(false,true);
+            if(scopeSurface.Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("Disclosure hid the active session and Stop.");
+            UpdateButtons();
+        }
         VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
         if(scopeMode.Items.Count!=4 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
@@ -583,6 +674,40 @@ internal sealed class SemanticControlWindow : Window
     }
 #endif
 
+#if OPSDOCK_CONSUMER_VALIDATION
+    private void CaptureDisclosureForQa(string name)
+    {
+        if(Environment.GetEnvironmentVariable("OPSDOCK_QA_DISCLOSURE_CAPTURE")!="1" || Content is not FrameworkElement view)return;
+        // Never include real window names/monitor IDs in these synthetic captures.
+        var oldWindows=windows.ItemsSource;var oldMonitors=monitors.ItemsSource;
+        var oldScope=scopeMode.SelectedIndex;
+        try
+        {
+            windows.ItemsSource=Array.Empty<SemanticWindowBackend.Target>();
+            monitors.ItemsSource=Array.Empty<SemanticMonitor>();
+            scopeMode.SelectedIndex=0;
+            // Selection events call UpdateButtons, restore the requested visual-only state.
+            ApplyDisclosure(name=="linked",false);
+            UpdateLayout();
+            var dpi=VisualTreeHelper.GetDpi(view);
+            var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Ceiling(view.ActualWidth*dpi.DpiScaleX),
+                (int)Math.Ceiling(view.ActualHeight*dpi.DpiScaleY),
+                96*dpi.DpiScaleX,96*dpi.DpiScaleY,PixelFormats.Pbgra32);
+            bmp.Render(view);
+            var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            var path=System.IO.Path.Combine(OpsDock.Infrastructure.AppPaths.DataDirectory,"v6-disclosure-"+name+".png");
+            using var stream=System.IO.File.Create(path);encoder.Save(stream);
+        }
+        finally
+        {
+            windows.ItemsSource=oldWindows;monitors.ItemsSource=oldMonitors;scopeMode.SelectedIndex=oldScope;
+            ApplyDisclosure(name=="linked",false);
+        }
+    }
+#endif
+
     private W.Button Button(string text, string id, Func<Task> click)
     {
         var b = new W.Button { Content = text, Margin = new(0,5,7,5), Padding = new(10,6,10,6), MinHeight = 32 };
@@ -596,7 +721,7 @@ internal sealed class SemanticControlWindow : Window
             _=>text
         };
         W.ToolTipService.SetShowOnDisabled(b,true);
-        b.Click += async (_, _) => { try { await click(); } catch (Exception) { status.Text = T("Операция недоступна.", "Operation unavailable."); } };
+        b.Click += async (_, _) => { try { await click(); } catch (Exception) { if(id.StartsWith("SemanticPairing",StringComparison.Ordinal)||id=="SemanticLinkDevice")pairing.Text=T("Не удалось выполнить подключение. Повтори попытку.","Could not connect. Try again.");else status.Text=T("Операция недоступна.","Operation unavailable."); } };
         return b;
     }
 
@@ -685,19 +810,39 @@ internal sealed class SemanticControlWindow : Window
         start.IsEnabled=!exists&&!scanningWindows&&!NativeBusy&&selected&&linkStop is null&&
             (LocalMode||connectionHost is not null&&webReady);
         RefreshDeviceUi(exists);
+        ApplyDisclosure(webOrigin is not null && webReady,exists);
         arm.IsEnabled=start.IsEnabled&&!LocalMode&&connectionHost is not null;
         // ChatGPT has one visible primary path: locally prepare exact scope,
         // then let semantic_start activate it. Keep start.IsEnabled as the
         // existing common guard; local voice still starts immediately.
         start.Visibility=LocalMode?Visibility.Visible:Visibility.Collapsed;
         arm.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
-        stop.IsEnabled=exists;
+        stop.IsEnabled=exists;stop.Visibility=exists?Visibility.Visible:Visibility.Collapsed;
         copy.IsEnabled=copyConfig.IsEnabled=connectionHost is not null&&!LocalMode;
         copy.Visibility=copyConfig.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
         connectionCard.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
         observe.IsEnabled=ready;
         execute.IsEnabled=ready&&controls.SelectedItem is SemanticWindowBackend.Control&&kinds.SelectedItem is string;
         UpdateOverlay();
+    }
+
+    private void ApplyDisclosure(bool linked,bool exists)
+    {
+        bool setupOnly=webOrigin is not null&&!LocalMode&&!linked&&!fixtureQaRunning&&!exists;
+        // Presentation only; existing authorization and Start guards are unchanged.
+        scopeSurface.Visibility=setupOnly?Visibility.Collapsed:Visibility.Visible; MinHeight=setupOnly?330:470;
+        if(webOrigin is null||linkDevice is null||webHelp is null)return;
+        if(connectionTitle is not null)connectionTitle.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
+        if(deviceStatus is not null)deviceStatus.Text=linked?T("Компьютер подключён","Computer connected"):T("Компьютер не подключён","Computer not connected");
+        if(setupHint is not null)setupHint.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
+        if(linkDevice.Parent is W.Panel parent && parent!=(linked?webSettings:webSetup))
+            parent.Children.Remove(linkDevice);
+        var target=linked?webSettings:webSetup;
+        if(linkDevice.Parent is null)target.Children.Insert(0,linkDevice);
+        linkDevice.Content=linkStop is not null?T("Отменить","Cancel"):linked?T("Привязать заново","Relink"):T("Подключить ChatGPT","Connect ChatGPT");
+        // Pairing progress and its copyable code stay outside collapsed help.
+        // Never hide the main Stop/session panel, even if a link becomes invalid.
+        unlinkDevice!.Visibility=linked?Visibility.Visible:Visibility.Collapsed;
     }
 
     private async Task RefreshWindowsAsync()
@@ -750,9 +895,24 @@ internal sealed class SemanticControlWindow : Window
         pairingCopy.IsEnabled=true;
         pairingCodePanel.Visibility=Visibility.Visible;
     }
+    private void OpenPairingPage()
+    {
+        if(verificationUri is not { } address||webOrigin is null||address!=new Uri(webOrigin,"/pair"))return;
+        try
+        {
+#if OPSDOCK_CONSUMER_VALIDATION
+            if(qaBrowserOpen is not null){qaBrowserOpen(address);return;}
+#endif
+            using var launched=Process.Start(new ProcessStartInfo(address.AbsoluteUri){UseShellExecute=true});
+            // ShellExecute can reuse an existing browser process and return null.
+        }
+        catch(Exception)
+        {pairing.Text=T("Не удалось открыть браузер. Скопируй ссылку и открой её вручную; код остался ниже.","Could not open browser. Copy the link and open it manually; the code remains below.");}
+    }
+
     private void ClearPairingCode()
     {
-        pairingCodePanel.Visibility=Visibility.Collapsed;
+        pairingCodePanel.Visibility=Visibility.Collapsed;browserPanel.Visibility=Visibility.Collapsed;pairingAddress.Clear();verificationUri=null;
         pairingCode.Clear();
         pairingCopy.Content=T("Копировать код","Copy code");
         pairingCopy.IsEnabled=false;
@@ -790,19 +950,23 @@ internal sealed class SemanticControlWindow : Window
     private async Task LinkWebDeviceAsync(Uri relay)
     {
         if(linkStop is { } existing){existing.Cancel();return;}
-        if(share is not null||closed||webOrigin!=relay)return;
+        if(share is not null||closed||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
         using var stopLink=new CancellationTokenSource();
-        linkStop=stopLink;UpdateButtons();
+        linkStop=stopLink;pairing.Text=T("Подключаюсь к серверу…","Connecting to server…");UpdateButtons();
         try
         {
+            #if OPSDOCK_CONSUMER_VALIDATION
+            using var client=qaLinkClient?.Invoke()??SemanticWebAgent.NewClient();
+#else
             using var client=SemanticWebAgent.NewClient();
+#endif
             var binding=await PersistentDeviceClient.LinkAsync(client,relay,(prompt,token)=>Dispatcher.InvokeAsync(()=>
             {
                 if(token.IsCancellationRequested||closed)return;
-                pairing.Text=T("Войди на странице и вставь этот код:","Sign in on the page and paste this code:");
+                pairing.Text=T("Войди на странице и вставь код ниже. Если браузер не открылся, используй ссылку.","Sign in and paste the code below. If the browser did not open, use the link.");
                 ShowPairingCode(prompt.UserCode);
-                try{Process.Start(new ProcessStartInfo(prompt.VerificationUri.AbsoluteUri){UseShellExecute=true});}
-                catch(Exception){pairing.Text+=" · "+prompt.VerificationUri.AbsoluteUri;}
+                verificationUri=prompt.VerificationUri;pairingAddress.Text=prompt.VerificationUri.AbsoluteUri;browserPanel.Visibility=Visibility.Visible;
+                OpenPairingPage();
             }).Task,stopLink.Token);
             if(stopLink.IsCancellationRequested||closed)
             {
@@ -815,10 +979,13 @@ internal sealed class SemanticControlWindow : Window
                 try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
                 throw;
             }
-            pairing.Text=T("Готово. Теперь можно выбрать окна и начать работу.","Done. Select windows and start.");
+            pairing.Text=T("Готово. Выбери окна. Если плагин ещё не добавлен, открой «Подключение и помощь».","Done. Select windows. If the plugin is not installed yet, open Connection and help.");
         }
-        catch(OperationCanceledException){if(!closed)pairing.Text=T("Привязка отменена.","Link cancelled.");}
-        catch(Exception){if(!closed)pairing.Text=T("Не удалось привязать компьютер. Проверь подключение.","Could not link the computer. Check connection.");}
+        catch(OperationCanceledException){if(!closed)pairing.Text=stopLink.IsCancellationRequested?
+            T("Подключение отменено.","Link cancelled."):
+            T("Сервер не ответил вовремя. Проверь интернет/VPN и повтори.","Server did not respond in time. Check your internet/VPN and try again.");}
+        catch(System.Net.Http.HttpRequestException){if(!closed)pairing.Text=T("Не удалось связаться с сервером. Проверь интернет/VPN и повтори.","Could not reach the server. Check your internet/VPN and try again.");}
+        catch(Exception){if(!closed)pairing.Text=T("Сервер не подтвердил подключение. Повтори попытку.","Server did not confirm connection. Try again.");}
         finally{ClearPairingCode();linkStop=null;if(!closed)UpdateButtons();}
     }
 

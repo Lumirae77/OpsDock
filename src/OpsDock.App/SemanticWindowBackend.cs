@@ -104,11 +104,16 @@ internal sealed class SemanticWindowBackend
                 ObservationDiagnostic = "uia_root_unavailable";
                 return [];
             }
-            // No password or unknown password ancestor is ever traversed.
-            if (!KnownNonPassword(root))
+            // Some HWND proxy roots (including modern Notepad) do not expose
+            // IsPassword at all. Permit traversal of only an explicitly typed,
+            // non-text structural container, never observation/action on it.
+            // A known-password root or ambiguous/text surface stays denied.
+            if (Traversal(root) == TraversalAccess.Denied)
             {
                 ObservationLimited = true;
-                ObservationDiagnostic = "uia_root_password_unverified";
+                var type = root.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty, true) as ControlType;
+                ObservationDiagnostic = "uia_root_password_unverified:" +
+                    (type?.ProgrammaticName.Replace("ControlType.", "", StringComparison.Ordinal) ?? "unknown");
                 return [];
             }
             int[] rootId = root.GetRuntimeId();
@@ -175,16 +180,21 @@ internal sealed class SemanticWindowBackend
                     try
                     {
                         if (element.Current.ProcessId != target.Identity.Pid) continue;
-                        if (!KnownNonPassword(element))
+                        var access = Traversal(element);
+                        if (access == TraversalAccess.Denied)
                         {
                             passwordUnverified = true;
                             continue;
                         }
-                        // Recheck the raw ancestor chain even for control-view
-                        // results: ControlView can omit structural/password nodes.
-                        if (TryDescribeControl(element, windowBounds, out var info) &&
-                            allowedBounds(info.Bounds) &&
-                            IsDescendantOfRoot(element, rootId, token))
+                        // Unknown structural containers may only contribute their
+                        // child links. Never query their names/values/patterns
+                        // for an action or create references. For known-safe
+                        // nodes recheck the RAW ancestry before reading labels:
+                        // ControlView can omit structural/password ancestors.
+                        if (access == TraversalAccess.KnownNonPassword &&
+                            TryDescribeControl(element, windowBounds, out var info,
+                                () => IsDescendantOfRoot(element, rootId, target.Identity.Pid, token)) &&
+                            allowedBounds(info.Bounds))
                         {
                             int[] id = element.GetRuntimeId();
                             if (id.Length > 0 && !id.AsSpan().SequenceEqual(rootId) &&
@@ -318,10 +328,10 @@ internal sealed class SemanticWindowBackend
                 return element.Current.ProcessId == target.Identity.Pid &&
                     KnownNonPassword(element) &&
                     element.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) &&
-                    TryDescribeControl(element, bounds, out var now) &&
+                    TryDescribeControl(element, bounds, out var now,
+                        () => IsDescendantOfRoot(element, expected.RootId, target.Identity.Pid, token)) &&
                     now.TypeId == expected.ControlTypeId && now.RawName == expected.RawName &&
-                    now.Bounds == expected.Bounds && allowedBounds(now.Bounds) && now.Actions.Contains(kind, StringComparer.Ordinal) &&
-                    IsDescendantOfRoot(element, expected.RootId, token);
+                    now.Bounds == expected.Bounds && allowedBounds(now.Bounds) && now.Actions.Contains(kind, StringComparer.Ordinal);
             }
 
             if (!MatchesElement()) return "target_changed";
@@ -436,7 +446,8 @@ internal sealed class SemanticWindowBackend
     // with an explicit writable property.
     private static bool IsTextSurface(ControlType type) => type == ControlType.Edit || type == ControlType.Document;
 
-    private static bool TryDescribeControl(AutomationElement element, Rect windowBounds, out Description info)
+    private static bool TryDescribeControl(AutomationElement element, Rect windowBounds, out Description info,
+        Func<bool> rawAncestryVerified)
     {
         info = null!;
         if (!KnownNonPassword(element) || !element.Current.IsEnabled || element.Current.IsOffscreen)
@@ -484,6 +495,10 @@ internal sealed class SemanticWindowBackend
         if (actions.Count == 0 && !(IsTextSurface(type) &&
             (Pattern<TextPattern>(element, TextPattern.Pattern) is not null ||
              Pattern<ValuePattern>(element, ValuePattern.Pattern) is not null))) return false;
+        // Never read a label belonging to an explicitly protected or unknown
+        // text ancestor omitted by the control view. All actionable refs pass
+        // this same raw-chain check both at observation and before dispatch.
+        if (!rawAncestryVerified()) return false;
         string rawName = element.Current.Name ?? "";
         // Very large/custom labels are not safe to serialize. A named editable
         // field may supply a label, but no Value/Text pattern is read in Observe.
@@ -502,14 +517,51 @@ internal sealed class SemanticWindowBackend
     private static bool KnownNonPassword(AutomationElement element) =>
         element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is false;
 
-    private static bool IsDescendantOfRoot(AutomationElement element, int[] rootId, CancellationToken token)
+    internal enum TraversalAccess { Denied, KnownNonPassword, StructuralOnly }
+
+    internal static TraversalAccess DecideTraversal(object? passwordProperty, ControlType? explicitType,
+        bool hasValuePattern, bool hasTextPattern)
+    {
+        if (passwordProperty is bool known)
+            return known ? TraversalAccess.Denied : TraversalAccess.KnownNonPassword;
+        // Only the actual UI Automation NotSupported sentinel is recognized.
+        // Never interpret null, exceptions, arbitrary values or mixed data
+        // as a negative password indication.
+        if (!ReferenceEquals(passwordProperty, AutomationElement.NotSupported) ||
+            !IsStructuralContainer(explicitType) || hasValuePattern || hasTextPattern)
+            return TraversalAccess.Denied;
+        return TraversalAccess.StructuralOnly;
+    }
+
+    private static bool IsStructuralContainer(ControlType? type) =>
+        type == ControlType.Window || type == ControlType.Pane || type == ControlType.Group;
+
+    private static TraversalAccess Traversal(AutomationElement element)
+    {
+        object password = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
+        if (password is bool known)
+            return DecideTraversal(known, null, false, false);
+        if (!ReferenceEquals(password, AutomationElement.NotSupported))
+            return TraversalAccess.Denied;
+        var type = element.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty, true) as ControlType;
+        if (!IsStructuralContainer(type)) return TraversalAccess.Denied;
+        // Only check pattern availability, never fetch a value or Text range.
+        bool hasValue = element.TryGetCurrentPattern(ValuePattern.Pattern, out _);
+        bool hasText = element.TryGetCurrentPattern(TextPattern.Pattern, out _);
+        return DecideTraversal(password, type, hasValue, hasText);
+    }
+
+    private static bool IsDescendantOfRoot(AutomationElement element, int[] rootId, int pid, CancellationToken token)
     {
         var walker = TreeWalker.RawViewWalker;
         AutomationElement? current = element;
         for (int i = 0; i <= 64 && current is not null; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (!KnownNonPassword(current)) return false;
+            if (current.Current.ProcessId != pid) return false;
+            var access = Traversal(current);
+            if (access == TraversalAccess.Denied || (i == 0 && access != TraversalAccess.KnownNonPassword))
+                return false;
             if (i > 0 && current.GetRuntimeId().AsSpan().SequenceEqual(rootId)) return true;
             current = walker.GetParent(current);
         }
