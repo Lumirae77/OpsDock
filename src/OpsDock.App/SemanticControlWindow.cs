@@ -88,7 +88,7 @@ internal sealed class SemanticControlWindow : Window
     private SemanticPointerMarker? marker;
     private (int X,int Y)? lastMarkerPoint;
     private SemanticSessionOverlay? overlay;
-    private bool hiddenForOverlay,fixtureQaRunning;
+    private bool hiddenForOverlay,fixtureQaRunning = false;
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
     private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", _ => "window" };
