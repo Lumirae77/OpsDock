@@ -327,7 +327,7 @@ internal sealed class SemanticControlWindow : Window
         if(!System.IO.Path.IsPathFullyQualified(exe)||!System.IO.File.Exists(exe))
             throw new InvalidOperationException("Synthetic fixture executable missing.");
         await VerifyLinkCtaForQaAsync();
-        System.IO.File.Delete(resultPath);
+        System.IO.File.Delete(resultPath);System.IO.File.Delete(resultPath+".receipt");
         var info=new ProcessStartInfo(exe) {UseShellExecute=false};
         info.Environment["OPSDOCK_QA_RESULT_FILE"]=resultPath;
         using var fixture=Process.Start(info)??throw new InvalidOperationException("Fixture did not start.");
@@ -378,6 +378,24 @@ internal sealed class SemanticControlWindow : Window
                 throw new InvalidOperationException("Synthetic Document capability mismatch. UIA roles/actions: "+
                     string.Join("; ",active.Controls.Select(c=>c.Role+"="+string.Join(",",c.Actions)))+
                     "; diagnostic="+active.Scope.ObservationDiagnostic);
+            var documentControl=active.Controls.Single(c=>c.Role=="Document"&&c.Actions.Contains("set_text"));
+            var writeReply=await RouteAsync(new("action",documentControl.Ref,"set_text","OpsDock synthetic receipt"),CancellationToken.None);
+            string actualReceipt="";
+            for(int i=0;i<30;i++)
+            {
+                try{if(System.IO.File.Exists(resultPath+".receipt"))actualReceipt=System.IO.File.ReadAllText(resultPath+".receipt");}
+                catch(System.IO.IOException){}
+                if(actualReceipt.Length!=0)break;
+                await Task.Delay(100);
+            }
+            string textReceipt=StatusOf(writeReply);
+            var receiptJson=System.Text.Json.JsonSerializer.SerializeToElement(writeReply);
+            if(!IsOk(writeReply)||actualReceipt!="1:OpsDock synthetic receipt"||
+                !receiptJson.TryGetProperty("mustObserveAgain",out var observeRequired)||!observeRequired.GetBoolean())
+                throw new InvalidOperationException("Synthetic set_text failed: "+textReceipt+", write count/content mismatch or ref not expired.");
+            // Readback may be conservatively unavailable on a provider. The
+            // actual local write above is separately verified by fixture output.
+            await RouteAsync(new("observe"),CancellationToken.None);
             var button=active.Controls.SingleOrDefault(c=>c.Name.EndsWith(" · Increment counter",StringComparison.Ordinal)
                 &&c.Actions.Contains("invoke"));
             if(button is null) throw new InvalidOperationException("Synthetic increment control missing.");
@@ -452,7 +470,7 @@ internal sealed class SemanticControlWindow : Window
                     throw new InvalidOperationException("Web synthetic count/Stop mismatch.");
             }
             return "PASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
-                "\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
+                "\nPASS synthetic set_text exactly once; mustObserveAgain=true; provider receipt="+textReceipt+"\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
             async Task<System.Text.Json.JsonElement> SendWireAsync(SemanticRequest req)
             {
                 string name=connectionHost?.PipeName??throw new InvalidOperationException("QA session has no MCP connection.");
