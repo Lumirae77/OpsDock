@@ -14,6 +14,7 @@ internal sealed class SemanticScopeBackend
 {
     internal string Mode { get; }
     internal bool ObservationLimited { get; private set; }
+    internal string? ObservationDiagnostic { get; private set; }
     internal IReadOnlyList<SemanticWindowBackend.Target> Targets { get; }
     internal IReadOnlyList<SemanticMonitor> Monitors { get; }
     private readonly SemanticMonitor[] topology;
@@ -86,7 +87,8 @@ internal sealed class SemanticScopeBackend
     {
         lock(gate) references.Clear();
         ObservationLimited=false;
-        if(!IsCurrent()) return [];
+        ObservationDiagnostic=null;
+        if(!IsCurrent()) { ObservationDiagnostic="target_unavailable"; return []; }
         var selected=Mode is "window" or "windows" ? Targets : SemanticWindowBackend.ListWindows().Where(Eligible).ToArray();
         var result=new List<SemanticWindowBackend.Control>();
         var mapped=new Dictionary<string,SemanticWindowBackend>();
@@ -104,9 +106,13 @@ internal sealed class SemanticScopeBackend
                 mapped.Add(item.Ref,backend);
                 result.Add(item with { Name=target.Title+" · "+item.Name });
             }
+            ObservationLimited |= backend.ObservationLimited;
+            ObservationDiagnostic ??= backend.ObservationDiagnostic;
         }
         token.ThrowIfCancellationRequested();
-        if(!IsCurrent()) return [];
+        if(!IsCurrent()) { ObservationDiagnostic="target_changed"; return []; }
+        if(result.Count>0) ObservationDiagnostic=null;
+        else ObservationDiagnostic ??= "uia_no_supported_controls";
         lock(gate) references=mapped;
         return result;
     }

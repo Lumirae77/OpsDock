@@ -42,6 +42,8 @@ internal sealed class SemanticWindowBackend
     private long observedAt;
     private long snapshotGeneration;
     private bool operationActive;
+    internal bool ObservationLimited { get; private set; }
+    internal string? ObservationDiagnostic { get; private set; }
 
     internal SemanticWindowBackend(Target target, Func<Rect,bool>? allowedBounds = null)
     {
@@ -75,6 +77,8 @@ internal sealed class SemanticWindowBackend
     internal IReadOnlyList<Control> Observe(CancellationToken token, int budgetMs = 2200)
     {
         if (!TryBeginOperation()) return [];
+        ObservationLimited = false;
+        ObservationDiagnostic = null;
         var controls = new List<Control>();
         var candidates = new Dictionary<string, Entry>(StringComparer.Ordinal);
         long generation;
@@ -89,60 +93,149 @@ internal sealed class SemanticWindowBackend
         {
             token.ThrowIfCancellationRequested();
             if (!IsCurrent() || TryWindow(target.Identity.Handle) is not { } window ||
-                !TryWindowBounds(target.Identity.Handle, out var windowBounds)) return [];
+                !TryWindowBounds(target.Identity.Handle, out var windowBounds))
+            {
+                ObservationDiagnostic = "target_unavailable";
+                return [];
+            }
             var root = AutomationElement.FromHandle(target.Identity.Handle);
-            if (root is null || root.Current.ProcessId != target.Identity.Pid ||
-                !KnownNonPassword(root)) return [];
+            if (root is null || root.Current.ProcessId != target.Identity.Pid)
+            {
+                ObservationDiagnostic = "uia_root_unavailable";
+                return [];
+            }
+            // No password or unknown password ancestor is ever traversed.
+            if (!KnownNonPassword(root))
+            {
+                ObservationLimited = true;
+                ObservationDiagnostic = "uia_root_password_unverified";
+                return [];
+            }
             int[] rootId = root.GetRuntimeId();
-            if (rootId.Length == 0) return [];
+            if (rootId.Length == 0)
+            {
+                ObservationDiagnostic = "uia_root_identity_unavailable";
+                return [];
+            }
 
-            var walker = TreeWalker.ControlViewWalker;
             var watch = Stopwatch.StartNew();
             int scanned = 0;
-            void Visit(AutomationElement element, int depth)
+            bool incomplete = false;
+            bool providerFailure = false;
+            bool passwordUnverified = false;
+
+            // Prefer a breadth-first control view so expensive/deep sidebar or
+            // menu providers cannot consume the entire budget before the editor.
+            // If controls were found but there was no editor, use the remaining
+            // budget for RawView, which may expose a hosted Win32 editor.
+            // Both walks begin at the exact same selected AutomationElement.
+            bool Scan(TreeWalker walker, int deadlineMs, int nodeLimit)
             {
-                token.ThrowIfCancellationRequested();
-                if (depth > MaxDepth || scanned++ >= MaxNodes ||
-                    controls.Count >= MaxControls || watch.ElapsedMilliseconds >= budgetMs)
-                    return;
-                // Do not descend into a password or unknown-password subtree.
-                if (!KnownNonPassword(element)) return;
-                if (element.Current.ProcessId == target.Identity.Pid &&
-                    TryDescribeControl(element, windowBounds, out var info) && allowedBounds(info.Bounds))
+                var pending = new Queue<(AutomationElement Element, int Depth)>();
+                int passScanned = 0;
+                bool limited = false;
+
+                bool WithinBudget() => passScanned < nodeLimit && scanned < MaxNodes &&
+                    controls.Count < MaxControls && watch.ElapsedMilliseconds < deadlineMs;
+
+                void QueueChildren(AutomationElement parent, int depth)
                 {
-                    int[] id = element.GetRuntimeId();
-                    if (id.Length > 0 && !id.AsSpan().SequenceEqual(rootId) &&
-                        !candidates.Values.Any(e => e.RuntimeId.AsSpan().SequenceEqual(id)))
+                    if (depth > MaxDepth) { limited = true; return; }
+                    try
                     {
-                        string reference = $"c-{Guid.NewGuid():N}";
-                        candidates.Add(reference, new(id, info.RawName, info.TypeId,
-                            rootId, window.Title, info.Bounds, info.Actions, element));
-                        controls.Add(new(reference, info.Name, info.Role, info.Actions.ToArray(),
-                            (int)Math.Round(info.Bounds.X), (int)Math.Round(info.Bounds.Y),
-                            (int)Math.Round(info.Bounds.Width), (int)Math.Round(info.Bounds.Height)));
+                        var child = walker.GetFirstChild(parent);
+                        while (child is not null)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (!WithinBudget() || pending.Count >= nodeLimit - passScanned ||
+                                pending.Count >= MaxNodes - scanned)
+                            {
+                                limited = true;
+                                break;
+                            }
+                            pending.Enqueue((child, depth));
+                            child = walker.GetNextSibling(child);
+                        }
+                    }
+                    catch (Exception ex) when (IsProviderFailure(ex) && ex is not OperationCanceledException)
+                    {
+                        // A broken sibling/provider must not discard already
+                        // validated controls from another branch. No retries.
+                        providerFailure = true;
                     }
                 }
-                if (depth == MaxDepth || controls.Count >= MaxControls) return;
-                var child = walker.GetFirstChild(element);
-                while (child is not null && scanned < MaxNodes &&
-                       controls.Count < MaxControls && watch.ElapsedMilliseconds < budgetMs)
+
+                QueueChildren(root, 1);
+                while (pending.Count > 0 && WithinBudget())
                 {
-                    Visit(child, depth + 1);
-                    child = walker.GetNextSibling(child);
+                    token.ThrowIfCancellationRequested();
+                    var (element, depth) = pending.Dequeue();
+                    passScanned++;
+                    scanned++;
+                    try
+                    {
+                        if (element.Current.ProcessId != target.Identity.Pid) continue;
+                        if (!KnownNonPassword(element))
+                        {
+                            passwordUnverified = true;
+                            continue;
+                        }
+                        // Recheck the raw ancestor chain even for control-view
+                        // results: ControlView can omit structural/password nodes.
+                        if (TryDescribeControl(element, windowBounds, out var info) &&
+                            allowedBounds(info.Bounds) &&
+                            IsDescendantOfRoot(element, rootId, token))
+                        {
+                            int[] id = element.GetRuntimeId();
+                            if (id.Length > 0 && !id.AsSpan().SequenceEqual(rootId) &&
+                                !candidates.Values.Any(e => e.RuntimeId.AsSpan().SequenceEqual(id)))
+                            {
+                                string reference = $"c-{Guid.NewGuid():N}";
+                                candidates.Add(reference, new(id, info.RawName, info.TypeId,
+                                    rootId, window.Title, info.Bounds, info.Actions, element));
+                                controls.Add(new(reference, info.Name, info.Role, info.Actions.ToArray(),
+                                    (int)Math.Round(info.Bounds.X), (int)Math.Round(info.Bounds.Y),
+                                    (int)Math.Round(info.Bounds.Width), (int)Math.Round(info.Bounds.Height)));
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (IsProviderFailure(ex) && ex is not OperationCanceledException)
+                    {
+                        providerFailure = true;
+                        // Never descend through an element whose own checks
+                        // failed, and never retry a provider call.
+                        continue;
+                    }
+                    if (depth < MaxDepth && controls.Count < MaxControls)
+                        QueueChildren(element, depth + 1);
                 }
+                return limited || pending.Count > 0;
             }
 
-            // Root might have a window action (close, modal). Never offer it.
-            var child = walker.GetFirstChild(root);
-            while (child is not null && scanned < MaxNodes && controls.Count < MaxControls &&
-                   watch.ElapsedMilliseconds < budgetMs)
+            // Reserve a small raw-view fallback budget. If an ordinary control
+            // walk found an editor and still has time, no raw fallback is needed.
+            int firstBudget = Math.Max(1, budgetMs * 2 / 3);
+            int firstNodes = MaxNodes * 2 / 3;
+            incomplete = Scan(TreeWalker.ControlViewWalker, firstBudget, firstNodes);
+            if (controls.Count < MaxControls && scanned < MaxNodes &&
+                watch.ElapsedMilliseconds < budgetMs &&
+                !controls.Any(c => c.Role is "Edit" or "Document"))
             {
-                Visit(child, 1);
-                child = walker.GetNextSibling(child);
+                incomplete |= Scan(TreeWalker.RawViewWalker, budgetMs, MaxNodes - scanned);
             }
+            ObservationLimited = incomplete || providerFailure ||
+                watch.ElapsedMilliseconds >= budgetMs || controls.Count >= MaxControls || scanned >= MaxNodes;
+            if (controls.Count == 0)
+                ObservationDiagnostic = providerFailure ? "uia_provider_failure" :
+                    ObservationLimited ? "uia_scan_limit" :
+                    passwordUnverified ? "uia_password_or_unverified_subtree" : "uia_no_supported_controls";
             token.ThrowIfCancellationRequested();
-            if (!IsCurrent() || TryWindow(target.Identity.Handle)?.Title != window.Title)
+            if (!IsCurrent() || TryWindow(target.Identity.Handle)?.Title != window.Title ||
+                !root.GetRuntimeId().AsSpan().SequenceEqual(rootId))
+            {
+                ObservationDiagnostic = "target_changed";
                 return [];
+            }
             lock (gate)
             {
                 if (generation != snapshotGeneration || token.IsCancellationRequested)
@@ -154,8 +247,9 @@ internal sealed class SemanticWindowBackend
         }
         catch (Exception ex) when (IsProviderFailure(ex))
         {
-            // No partial snapshot on a broken provider. Disconnecting references
-            // also avoids accidentally using previous state.
+            // Root/identity/desktop failures invalidate the whole snapshot.
+            ObservationLimited = true;
+            ObservationDiagnostic = token.IsCancellationRequested ? "observation_cancelled" : "uia_provider_failure";
             return [];
         }
         finally { EndOperation(); }
@@ -284,7 +378,7 @@ internal sealed class SemanticWindowBackend
                     break;
                 }
                 case "set_text" when Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } value:
-                    if (value.Current.IsReadOnly || element.Current.ControlType != ControlType.Edit)
+                    if (value.Current.IsReadOnly || !IsTextSurface(element.Current.ControlType))
                         return "unsupported";
                     if (!Dispatch(() => value.SetValue(text!))) return "target_changed";
                     // Only compare to the submitted text; never expose or log the value.
@@ -337,14 +431,20 @@ internal sealed class SemanticWindowBackend
     private sealed record Description(string RawName, string Name, string Role, int TypeId,
         Rect Bounds, string[] Actions);
 
+    // Multiline Windows editors commonly expose Document rather than Edit.
+    // TextPattern alone is read-only: set_text is offered only for ValuePattern
+    // with an explicit writable property.
+    private static bool IsTextSurface(ControlType type) => type == ControlType.Edit || type == ControlType.Document;
+
     private static bool TryDescribeControl(AutomationElement element, Rect windowBounds, out Description info)
     {
         info = null!;
         if (!KnownNonPassword(element) || !element.Current.IsEnabled || element.Current.IsOffscreen)
             return false;
         var type = element.Current.ControlType;
-        // Never offer windows/title bars or text surfaces for input. A document
-        // may support direct scrolling, but never offer its text to the caller.
+        // Never offer windows/title bars/static text for input. An editor
+        // may support direct ValuePattern writes or scrolling; no document
+        // contents are read or serialized by Observe.
         if (type == ControlType.Window || type == ControlType.Text ||
             type == ControlType.TitleBar) return false;
         Rect bounds = element.Current.BoundingRectangle;
@@ -375,14 +475,20 @@ internal sealed class SemanticWindowBackend
             actions.Add("scroll_up");
             actions.Add("scroll_down");
         }
-        if (type == ControlType.Edit && Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } value &&
+        if (IsTextSurface(type) && Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } value &&
             !value.Current.IsReadOnly) actions.Add("set_text");
-        if (actions.Count == 0) return false;
+        // TextPattern-only editors legitimately have no supported write action.
+        // Return a metadata-only observation so the caller can distinguish
+        // an unsupported editor from an empty/missing window. Do not fetch
+        // TextPattern.DocumentRange/Value, and don't advertise a fake action.
+        if (actions.Count == 0 && !(IsTextSurface(type) &&
+            (Pattern<TextPattern>(element, TextPattern.Pattern) is not null ||
+             Pattern<ValuePattern>(element, ValuePattern.Pattern) is not null))) return false;
         string rawName = element.Current.Name ?? "";
         // Very large/custom labels are not safe to serialize. A named editable
         // field may supply a label, but no Value/Text pattern is read in Observe.
         if (rawName.Length > 1024) return false;
-        string name = CleanLabel(rawName, 120);
+        string name = type == ControlType.Document ? "Text editor" : CleanLabel(rawName, 120);
         string role = type.ProgrammaticName.Replace("ControlType.", "", StringComparison.Ordinal);
         if (name.Length == 0)
             name = $"Unnamed {role}";

@@ -41,6 +41,9 @@ internal sealed class SemanticControlWindow : Window
     private readonly W.TextBox value = new() { MinHeight = 34, MaxLength = 1024 };
     private readonly W.TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,8,0,8) };
     private readonly W.TextBlock pairing = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
+    private readonly W.StackPanel pairingCodePanel=new(){Orientation=W.Orientation.Horizontal,Visibility=Visibility.Collapsed,Margin=new(0,4,0,4)};
+    private readonly W.TextBox pairingCode=new(){IsReadOnly=true,MinWidth=128,MinHeight=34,FontSize=18,FontWeight=FontWeights.SemiBold,Padding=new(8,4,8,4),Margin=new(0,0,8,0),VerticalContentAlignment=System.Windows.VerticalAlignment.Center};
+    private readonly W.Button pairingCopy=new(){MinHeight=34,Padding=new(10,6,10,6)};
     private readonly W.TextBlock selection = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.TextBlock scopeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.Button refresh, start, arm, stop, observe, execute, copy, copyConfig;
@@ -147,7 +150,7 @@ internal sealed class SemanticControlWindow : Window
         start = Button(T("Начать сеанс", "Start session"), "SemanticStart", () => { Start(); return Task.CompletedTask; });
         arm=Button(T("Подготовить запуск из ChatGPT","Prepare start from ChatGPT"),"SemanticArm",()=>{Start(remoteArm:true);return Task.CompletedTask;});
         stop = Button(T("Стоп", "Stop"), "SemanticStop", () => { Revoke(T("Доступ отозван.", "Access revoked.")); return Task.CompletedTask; });
-        start.ClearValue(StyleProperty);
+        start.ClearValue(StyleProperty); arm.ClearValue(StyleProperty);
         refresh.ToolTip=T("Обновить список доступных окон и мониторов; доступ не включается.","Refresh available windows and monitors; no control is granted.");
         start.ToolTip=T("Начать управление выбранными окнами или мониторами сейчас.","Start control of selected windows or monitors now.");
         arm.ToolTip=T("Подготовить выбранные окна. ChatGPT сможет запустить этот сеанс командой; сам доступ ещё выключен.","Prepare selected windows. ChatGPT can start this session by calling the tool; control remains off until then.");
@@ -161,9 +164,10 @@ internal sealed class SemanticControlWindow : Window
         var setupHint=new W.TextBlock{Text=webOrigin is null?
             T("Веб-сервис пока не настроен. Эта тестовая сборка не подключается к обычному чату в браузере.",
             "The web service is not configured. This test build cannot connect to ordinary web chat."):
-            T("Один раз добавь OpsDock в плагины ChatGPT. Затем выбери, чем управлять, и нажми запуск.",
-            "Add OpsDock to ChatGPT plugins once. Then select what to control and start."),
+            T("Один раз добавь OpsDock в плагины. Управляй прямо через ChatGPT, без запуска Codex.",
+            "Add OpsDock to plugins once. Control directly in ChatGPT, without launching Codex."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,8)};
+        setupHint.ToolTip=T("Лимиты зависят от тарифа и модели ChatGPT.","Usage limits depend on your ChatGPT plan and model.");
         setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(setupHint);
         if(webOrigin is { } origin)
         {
@@ -184,6 +188,20 @@ internal sealed class SemanticControlWindow : Window
             connection.Children.Add(add);
         }
         connection.Children.Add(pairing);
+        pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
+        pairingCode.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+        pairingCode.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
+        pairingCode.ToolTip=T("Код можно выделить мышью или Ctrl+A и скопировать Ctrl+C.","Select the code with the mouse or Ctrl+A, and copy it with Ctrl+C.");
+        AutomationProperties.SetAutomationId(pairingCode,"SemanticPairingCode");
+        AutomationProperties.SetName(pairingCode,T("Код привязки","Pairing code"));
+        pairingCode.GotKeyboardFocus+=(_,_)=>pairingCode.SelectAll();
+        pairingCopy.Content=T("Копировать код","Copy code");
+        pairingCopy.ToolTip=T("Скопировать код привязки для ввода на странице браузера.","Copy the pairing code to paste into the browser.");
+        pairingCopy.ClearValue(StyleProperty);
+        AutomationProperties.SetAutomationId(pairingCopy,"SemanticPairingCopyCode");
+        pairingCopy.Click+=(_,_)=>CopyPairingCode();
+        pairingCodePanel.Children.Add(pairingCode);pairingCodePanel.Children.Add(pairingCopy);
+        connection.Children.Add(pairingCodePanel);
         copy = Button(T("Скопировать команду Codex", "Copy Codex command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
         copyConfig=Button(T("Скопировать данные для ChatGPT Desktop","Copy ChatGPT Desktop setup"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
         copy.ToolTip=T("Команда для Codex: один раз подключает OpsDock в локальном клиенте. Не нужна в обычном ChatGPT.","One-time Codex command for connecting OpsDock locally. Not needed in ordinary ChatGPT.");
@@ -319,6 +337,13 @@ internal sealed class SemanticControlWindow : Window
             // Capture and UIA are separate capabilities; a WGC failure is reported
             // independently and must not hide the action/Stop regression checks.
             await RouteAsync(new("observe"),CancellationToken.None);
+            // Document labels are intentionally anonymized ("Text editor").
+            // Validate actual provider role/pattern combinations, not private names.
+            if(!active.Controls.Any(c=>c.Role=="Document"&&c.Actions.Contains("set_text")) ||
+                !active.Controls.Any(c=>c.Role=="Document"&&!c.Actions.Contains("set_text")))
+                throw new InvalidOperationException("Synthetic Document capability mismatch. UIA roles/actions: "+
+                    string.Join("; ",active.Controls.Select(c=>c.Role+"="+string.Join(",",c.Actions)))+
+                    "; diagnostic="+active.Scope.ObservationDiagnostic);
             var button=active.Controls.SingleOrDefault(c=>c.Name.EndsWith(" · Increment counter",StringComparison.Ordinal)
                 &&c.Actions.Contains("invoke"));
             if(button is null) throw new InvalidOperationException("Synthetic increment control missing.");
@@ -531,11 +556,14 @@ internal sealed class SemanticControlWindow : Window
     internal void VerifyScopeUiForQa()
     {
         SemanticSessionOverlay.VerifyCompactUiForQa();
+        VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
         if(scopeMode.Items.Count!=4 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
             throw new InvalidOperationException("Scope panel is incomplete or opened with an implicit grant.");
+        if(start.Visibility!=Visibility.Collapsed||arm.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("ChatGPT mode must offer only the remote prepare action.");
         assistantMode.SelectedIndex=1;
-        if(arm.Visibility!=Visibility.Collapsed || copy.Visibility!=Visibility.Collapsed || copyConfig.Visibility!=Visibility.Collapsed || connectionCard.Visibility!=Visibility.Collapsed)
+        if(start.Visibility!=Visibility.Visible || arm.Visibility!=Visibility.Collapsed || copy.Visibility!=Visibility.Collapsed || copyConfig.Visibility!=Visibility.Collapsed || connectionCard.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Local mode offers an MCP arm/copy.");
         assistantMode.SelectedIndex=0;
         scopeMode.SelectedIndex=1;
@@ -658,6 +686,10 @@ internal sealed class SemanticControlWindow : Window
             (LocalMode||connectionHost is not null&&webReady);
         RefreshDeviceUi(exists);
         arm.IsEnabled=start.IsEnabled&&!LocalMode&&connectionHost is not null;
+        // ChatGPT has one visible primary path: locally prepare exact scope,
+        // then let semantic_start activate it. Keep start.IsEnabled as the
+        // existing common guard; local voice still starts immediately.
+        start.Visibility=LocalMode?Visibility.Visible:Visibility.Collapsed;
         arm.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
         stop.IsEnabled=exists;
         copy.IsEnabled=copyConfig.IsEnabled=connectionHost is not null&&!LocalMode;
@@ -710,6 +742,51 @@ internal sealed class SemanticControlWindow : Window
     }
 
     // Linking alone does not grant access or arm a scope.
+    private void ShowPairingCode(string code)
+    {
+        if(string.IsNullOrWhiteSpace(code))return;
+        pairingCode.Text=code;
+        pairingCopy.Content=T("Копировать код","Copy code");
+        pairingCopy.IsEnabled=true;
+        pairingCodePanel.Visibility=Visibility.Visible;
+    }
+    private void ClearPairingCode()
+    {
+        pairingCodePanel.Visibility=Visibility.Collapsed;
+        pairingCode.Clear();
+        pairingCopy.Content=T("Копировать код","Copy code");
+        pairingCopy.IsEnabled=false;
+    }
+    private void CopyPairingCode()
+    {
+        if(pairingCodePanel.Visibility!=Visibility.Visible||string.IsNullOrWhiteSpace(pairingCode.Text))return;
+        try
+        {
+            // Explicit local click only. Never copy account credentials or tokens.
+            System.Windows.Clipboard.SetText(pairingCode.Text);
+            pairingCopy.Content=T("Скопировано","Copied");
+        }
+        catch(System.Runtime.InteropServices.ExternalException)
+        {
+            pairingCode.Focus();pairingCode.SelectAll();
+            pairingCopy.Content=T("Повторить","Retry");
+        }
+    }
+#if OPSDOCK_CONSUMER_VALIDATION
+    private void VerifyPairingCodeForQa()
+    {
+        ShowPairingCode("QA-TEST");
+        pairingCode.SelectAll();
+        if(!pairingCode.IsReadOnly||pairingCode.SelectedText!="QA-TEST"||
+            pairingCodePanel.Visibility!=Visibility.Visible||!pairingCopy.IsEnabled||
+            string.IsNullOrWhiteSpace(AutomationProperties.GetName(pairingCode)))
+            throw new InvalidOperationException("Pairing code is not selectable or keyboard accessible.");
+        ClearPairingCode();
+        if(pairingCode.Text.Length!=0||pairingCodePanel.Visibility!=Visibility.Collapsed||pairingCopy.IsEnabled)
+            throw new InvalidOperationException("Pairing code remained visible after cancellation.");
+    }
+#endif
+
     private async Task LinkWebDeviceAsync(Uri relay)
     {
         if(linkStop is { } existing){existing.Cancel();return;}
@@ -722,7 +799,8 @@ internal sealed class SemanticControlWindow : Window
             var binding=await PersistentDeviceClient.LinkAsync(client,relay,(prompt,token)=>Dispatcher.InvokeAsync(()=>
             {
                 if(token.IsCancellationRequested||closed)return;
-                pairing.Text=T("Войди на странице и введи код: ","Sign in on the page and enter code: ")+prompt.UserCode;
+                pairing.Text=T("Войди на странице и вставь этот код:","Sign in on the page and paste this code:");
+                ShowPairingCode(prompt.UserCode);
                 try{Process.Start(new ProcessStartInfo(prompt.VerificationUri.AbsoluteUri){UseShellExecute=true});}
                 catch(Exception){pairing.Text+=" · "+prompt.VerificationUri.AbsoluteUri;}
             }).Task,stopLink.Token);
@@ -741,7 +819,7 @@ internal sealed class SemanticControlWindow : Window
         }
         catch(OperationCanceledException){if(!closed)pairing.Text=T("Привязка отменена.","Link cancelled.");}
         catch(Exception){if(!closed)pairing.Text=T("Не удалось привязать компьютер. Проверь подключение.","Could not link the computer. Check connection.");}
-        finally{linkStop=null;if(!closed)UpdateButtons();}
+        finally{ClearPairingCode();linkStop=null;if(!closed)UpdateButtons();}
     }
 
     private async Task UnlinkWebDeviceAsync(Uri relay)
@@ -757,7 +835,7 @@ internal sealed class SemanticControlWindow : Window
             pairing.Text=T("Компьютер отвязан.","Computer unlinked.");
         }
         catch(Exception){if(!closed)pairing.Text=T("Не удалось подтвердить отвязку. Попробуй позже.","Unlink not confirmed. Try later.");}
-        finally{linkStop=null;if(!closed)UpdateButtons();}
+        finally{ClearPairingCode();linkStop=null;if(!closed)UpdateButtons();}
     }
 
     // Triggered solely from local Start/Prepare; no network on application launch.
@@ -1107,7 +1185,7 @@ internal sealed class SemanticControlWindow : Window
             return new { ok = true, status = "observed", controls = s.Controls.Select(c => new
             {
                 @ref = c.Ref, name = c.Name, role = c.Role, actions = c.Actions
-            }), truncated = s.Scope.ObservationLimited, expiresInSeconds = 30, singleUse = true };
+            }), diagnostic = s.Scope.ObservationDiagnostic, truncated = s.Scope.ObservationLimited, expiresInSeconds = 30, singleUse = true };
         }
         catch (OperationCanceledException) { RevokeIf(s, T("Наблюдение прервано. Начни новый сеанс.", "Observation interrupted. Start a new session.")); return SemanticPipeEndpoint.Error("observation_interrupted"); }
         catch (Exception) { RevokeIf(s, T("Наблюдение не удалось.", "Observation failed.")); return SemanticPipeEndpoint.Error("observation_failed"); }
