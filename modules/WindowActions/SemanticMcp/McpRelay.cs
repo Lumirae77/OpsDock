@@ -33,14 +33,14 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
         """);
     private static readonly object[] ToolDefinitions =
     [
-        new { name = "semantic_status", description = "Read the local OpsDock session state, including armed or active. Does not grant access.", inputSchema = EmptySchema },
-        new { name = "semantic_start", description = "Activate ONLY an already locally armed ChatGPT MCP session when the user requested control. Cannot choose or expand scope, start microphone or enable screen sharing. If not armed, ask the user to arm locally.", inputSchema = EmptySchema },
-        new { name = "semantic_observe", description = "List permitted elements in the active, explicitly selected scope. Returns opaque, session-scoped element references. Refresh before every action.", inputSchema = EmptySchema },
-        new { name = "semantic_frame", description = "Capture the currently explicitly authorized scope once, only when separate screen sharing is enabled locally: one or multiple selected windows independently, or selected physical monitor(s). Returns PNG MCP image content, never a broader desktop fallback.", inputSchema = EmptySchema },
-        new { name = "semantic_point", description = "Request a visual guide marker for a permitted current element reference, without clicking, moving the physical cursor or granting control.", inputSchema = PointSchema },
-        new { name = "semantic_action", description = "Request one semantic action on a current element reference. OpsDock locally checks permissions, target identity and whether confirmation is required. No forced physical mouse or keyboard fallback.", inputSchema = ActionSchema },
-        new { name = "semantic_report", description = "Display a brief non-executing message, question, clarification or planned action in the local OpsDock overlay. Only active sessions. Never include credentials, private copied data, secrets or invented results. This does not execute any operation.", inputSchema = ReportSchema },
-        new { name = "semantic_stop", description = "Request session revocation in OpsDock. Does not resume or repeat actions.", inputSchema = EmptySchema }
+        new { name = "semantic_status", title = "Check OpsDock session", description = "Read current session status for an explicit computer action request. Idle/offline/unlinked requires local preparation. No permission changes.", annotations = new { readOnlyHint = true, destructiveHint = false, openWorldHint = false }, inputSchema = EmptySchema },
+        new { name = "semantic_start", title = "Start armed session", description = "Activate an already locally armed scope for the user-requested task only. No new scope, app launch, microphone or screen sharing.", annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false }, inputSchema = EmptySchema },
+        new { name = "semantic_observe", title = "Observe permitted controls", description = "List current permitted UI controls, opaque refs and allowed actions. Refresh before every action; never guess refs.", annotations = new { readOnlyHint = true, destructiveHint = false, openWorldHint = false }, inputSchema = EmptySchema },
+        new { name = "semantic_frame", title = "Capture permitted frame", description = "Capture the explicitly authorized scope only if locally enabled separately; no broader fallback.", annotations = new { readOnlyHint = true, destructiveHint = false, openWorldHint = false }, inputSchema = EmptySchema },
+        new { name = "semantic_point", title = "Point to observed control", description = "Mark a fresh permitted observed element without clicking or moving the physical cursor.", annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false }, inputSchema = PointSchema },
+        new { name = "semantic_action", title = "Act on observed control", description = "Perform one advertised semantic action on a fresh ref inside the active scope. No shell, coordinates, app launch, forced mouse/keyboard or automatic retry; locally authorized target only.", annotations = new { readOnlyHint = false, destructiveHint = true, openWorldHint = true }, inputSchema = ActionSchema },
+        new { name = "semantic_report", title = "Report OpsDock progress", description = "Display brief non-secret progress in an active session; not an action or authorization.", annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false }, inputSchema = ReportSchema },
+        new { name = "semantic_stop", title = "Stop OpsDock session", description = "Revoke the current session on stop request or task completion. No restart or repeated actions.", annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false }, inputSchema = EmptySchema }
     ];
 
     private bool initializing;
@@ -125,7 +125,7 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
                         protocolVersion = agreedVersion,
                         capabilities = new { tools = new { listChanged = false } },
                         serverInfo = new { name = "opsdock-semantic", version = "0.3.0" },
-                        instructions = "The connection identity is persistent but not a grant. Read semantic_status first. If app_offline, ask the user to start the matching profile. If the user requested control and a local ChatGPT MCP session is armed, call semantic_start; never broaden or authorize scope yourself. Report a brief non-secret planned action, observe again before each semantic_action; acknowledge real results only. Screen sharing is separately enabled locally. Stop revokes the session; never retry automatically."
+                        instructions = "For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. If armed, start only the requested task. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Screen demo needs separate consent; may be unavailable. Stop immediately on request or task completion."
                     });
                 }
 

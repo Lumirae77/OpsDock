@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpsDock Control"
+  short_description: "Control an armed Windows scope"
+  default_prompt: "Open YouTube in my selected browser if the current OpsDock scope allows it."

@@ -17,13 +17,13 @@ const schema=(properties,required)=>({type:'object',properties,required,addition
 const kinds=['invoke','toggle','select','expand','collapse','scroll_up','scroll_down','set_text'];
 const reportKinds=['message','question','clarification','action'];
 export const tools=[
- ['status','Read scoped session status',empty],['start','Start only explicitly armed scope',empty],
- ['observe','Read permitted UIA elements; refresh before action',empty],['frame','Screen frames disabled in this release',empty],
+ ['status','Read current session status for an explicit computer action request. Idle requires local preparation. No permission changes.',empty],['start','Activate an already locally armed scope for the user-requested task only. No new scope, app launch or screen sharing.',empty],
+ ['observe','List permitted UI controls, current opaque refs and advertised actions; refresh before every action.',empty],['frame','Screen frames disabled in this release',empty],
  ['point','Mark permitted current reference',schema({ref},['ref'])],
- ['action','Request one semantic action on a current reference',schema({ref,kind:{type:'string',enum:kinds},text:{type:'string',maxLength:1024}},['ref','kind'])],
+ ['action','Perform one advertised semantic action on a fresh ref within the active scope; no shell, coordinates, app launch or auto retry.',schema({ref,kind:{type:'string',enum:kinds},text:{type:'string',maxLength:1024}},['ref','kind'])],
  ['report','Brief non-executing update without secrets',schema({kind:{type:'string',enum:reportKinds},text:{type:'string',maxLength:512}},['kind','text'])],
- ['stop','Revoke current grant',empty]
-].map(([op,description,inputSchema])=>({name:'semantic_'+op,description,inputSchema}));
+ ['stop','Revoke the current grant on request or completion; no restart.',empty]
+].map(([op,description,inputSchema])=>({name:'semantic_'+op,title:op==='action'?'Act on observed control':op==='start'?'Start armed session':op==='stop'?'Stop OpsDock session':op==='observe'?'Observe permitted controls':op==='status'?'Check OpsDock session':op==='frame'?'Screen frames unavailable':op==='point'?'Point to observed control':'Report OpsDock progress',description,inputSchema,annotations:{readOnlyHint:['status','observe','frame'].includes(op),destructiveHint:op==='action',openWorldHint:op==='action'}}));
 function valid(op,a){
  const refValid=typeof a?.ref==='string'&&/^[A-Za-z0-9._:-]{1,128}$/.test(a.ref);
  const plain=(s,n)=>typeof s==='string'&&s.trim().length>0&&s.length<=n&&!/[\p{Cc}\p{Cf}\p{Cs}]/u.test(s);
@@ -135,7 +135,7 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const content=(x)=>rpc({isError:x.ok!==true,content:[{type:'text',text:JSON.stringify(x)}]});
     if(body.jsonrpc!=='2.0'||typeof body.method!=='string')return err(-32600,'invalid');
     if(!Object.hasOwn(body,'id'))return {status:202,body:null,headers:{'Cache-Control':'no-store'}};
-    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions:'Use only a locally armed scope. Frame disabled. No retries.'});
+    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions:'For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. If armed, start only the requested task. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Screen demo needs separate consent; may be unavailable. Stop immediately on request or task completion. Web frames are disabled.'});
     if(body.method==='ping')return rpc({});
     if(body.method==='tools/list')return rpc({tools});
     if(body.method!=='tools/call')return err(-32601,'unknown method');

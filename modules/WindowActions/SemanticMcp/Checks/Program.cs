@@ -25,6 +25,8 @@ static class Checks
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}
             """);
         Expect(response!.RootElement.GetProperty("result").GetProperty("protocolVersion").GetString() == "2025-11-25", "initialize");
+        string? guidance = response.RootElement.GetProperty("result").GetProperty("instructions").GetString();
+        Expect(guidance is { Length: > 0 and <= 512 } && guidance.Contains("explicit computer actions only") && guidance.Contains("fresh refs"), "natural language instructions");
         Expect(await Request(relay, """{"jsonrpc":"2.0","method":"notifications/initialized"}""") is null, "initialized silent");
     }
 
@@ -45,6 +47,7 @@ static class Checks
         await ExpectError(fake, """{"jsonrpc":"2.0","id":0,"method":"tools/list"}""", -32002);
         await Handshake(fake);
         using var list = await Request(fake, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
+        Expect(list!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(tool => tool.GetProperty("title").GetString() is { Length: > 0 } && tool.GetProperty("annotations").TryGetProperty("readOnlyHint", out _)), "natural language tool metadata");
         var names = list!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(tool => tool.GetProperty("name").GetString()).ToArray();
         Expect(names.SequenceEqual(new[]{"semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_report","semantic_stop"}), "eight tools");

@@ -9,6 +9,8 @@ $exe = Get-Item -LiteralPath $ServerExe
 if ($exe.Name -ne 'OpsDock.SemanticMcp.exe' -or $exe.PSIsContainer) { throw 'Choose the reviewed SemanticMcp executable from this build.' }
 $skill = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'skills/opsdock-control/SKILL.md')
 if ($skill.PSIsContainer -or $skill.Length -gt 16384) { throw 'Invalid reviewed control skill.' }
+$skillAgent = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'skills/opsdock-control/agents/openai.yaml')
+if ($skillAgent.PSIsContainer -or $skillAgent.Length -gt 4096) { throw 'Invalid reviewed skill metadata.' }
 $out = [IO.Path]::GetFullPath($OutputZip)
 if ([IO.Path]::GetExtension($out) -ne '.zip' -or (Test-Path -LiteralPath $out)) { throw 'Choose a new ZIP path; existing files are not changed.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -19,8 +21,8 @@ try {
         $manifest = @{
             '$schema' = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
             name = 'opsdock-semantic-local'
-            version = '0.3.0'
-            description = 'Reusable local OpsDock connection. Each control scope must be armed locally; optional screen sharing.'
+            version = '0.3.1'
+            description = 'Natural-language operation of a locally armed Windows scope through OpsDock. No automatic app launch.'
             extensions = @{'com.openai' = @{requires_local_executor = $true}}
         }
         $mcp = @{
@@ -34,6 +36,7 @@ try {
         }
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$exe.FullName,'server/OpsDock.SemanticMcp.exe')
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$skill.FullName,'skills/opsdock-control/SKILL.md')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$skillAgent.FullName,'skills/opsdock-control/agents/openai.yaml')
     } finally { $zip.Dispose() }
 } finally { $stream.Dispose() }
 Get-Item -LiteralPath $out

@@ -30,8 +30,12 @@
 
 В клиенте с поддержкой личных локальных плагинов выбери Upload Plugin Archive и этот ZIP. Архив содержит локальный сервер, подключение и управляющий skill. Не публикуй и не пересылай его. Плагин можно импортировать до запуска OpsDock. Повторный импорт нужен лишь при смене версии серверного executable или профиля, а не для каждого сеанса. Поддержка локального stdio в конкретных ChatGPT Free/Desktop профилях не доказана; обычный Web не читает локальный config. Если импорта нет, используй проверяемый локальный Codex как отдельный клиент, не меняй Plus-профиль.
 
-В архиве ровно четыре файла: `plugin.json`, `mcp.json`, `server/OpsDock.SemanticMcp.exe`, `skills/opsdock-control/SKILL.md`. Skill объясняет безопасный старт, сообщения через semantic_report, обновление observe перед действием, отдельное локальное разрешение демонстрации и отзыв через Stop. Локальный голосовой режим не открывает MCP-доступ. Секреты и приватное содержимое в отчёты не включать.
+В архиве ровно пять файлов: `plugin.json`, `mcp.json`, `server/OpsDock.SemanticMcp.exe`, `skills/opsdock-control/SKILL.md`, `skills/opsdock-control/agents/openai.yaml`. Skill объясняет безопасный старт, сообщения через semantic_report, обновление observe перед действием, отдельное локальное разрешение демонстрации и отзыв через Stop. Локальный голосовой режим не открывает MCP-доступ. Секреты и приватное содержимое в отчёты не включать.
 
 Проверка ZIP после генерации: `python Check-Plugin.py "OpsDock-Personal.zip"`. Проверяется точный состав, корректность метаданных, локальный stdio, формат имени канала и skill.
 
 Документация: https://developers.openai.com/plugins/build/plugins , https://developers.openai.com/plugins/deploy/desktop-only.
+
+## Natural language workflow (QA 0.3.1)
+
+Use ordinary action requests when OpsDock is available in the client. If the plugin is absent in a new chat, select it (for example via @) or complete the client connection setup first; automatic selection is not guaranteed. The ZIP now also includes skills/opsdock-control/agents/openai.yaml. No new-app launch or shell capability exists. See docs/NATURAL-LANGUAGE-WORKFLOW-20261223.md for scope, acceptance and future launch design. Web deployment is not changed by this branch.

@@ -23,6 +23,10 @@ yes((await makeHandler({...conf,enabled:false},f,kp.publicKey)({method:'POST',pa
 yes((await handler({method:'GET',path:'/.well-known/oauth-protected-resource/mcp'})).body.resource===conf.mcp,'metadata');
 yes((await call('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},wrong)).status===401,'wrong default audience');
 yes((await call('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},mcp)).body.result.tools.length===8,'valid MCP auth');
+const init=(await call('/mcp',{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}},mcp)).body.result;
+yes(init.instructions.length<=512&&init.instructions.includes('explicit computer actions only')&&init.instructions.includes('Web frames are disabled'),'bounded natural language instructions');
+const meta=(await call('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},mcp)).body.result.tools;
+yes(meta.every(x=>typeof x.title==='string'&&typeof x.annotations.readOnlyHint==='boolean')&&!meta.some(x=>x.name.includes('open_url')||x.name.includes('open_application')),'truthful tool metadata');
 yes((await call('/mcp',rpc('status'),mcp)).body.result.content[0].text.includes('idle'),'idle before link');
 const start=(await call('/device/start')).body;
 yes(start.user_code&&start.poll_secret&&start.verification_uri===conf.origin+'/pair','device start');
