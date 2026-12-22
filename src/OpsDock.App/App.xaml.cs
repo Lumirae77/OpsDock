@@ -52,6 +52,28 @@ public partial class App : System.Windows.Application
         CursorPreviewRendering.BeforeStartup(e.Args);
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        // A separate QA entry point for the new module. No normal profile,
+        // database, tray, Desktop Commander or existing instance is opened.
+        if (e.Args is ["--semantic-qa"])
+        {
+            // The profile-free module test also needs the consumer palette and chrome.
+            ConsumerAppearance.Default.Apply(this,new ThemeManager(new WindowsThemeProvider(new WindowsRegistrySettingsReader())));
+            var owner = new Window
+            {
+                Title = "OpsDock — QA", Width = 320, Height = 110,
+                Content = new System.Windows.Controls.TextBlock
+                {
+                    Text = "Изолированное окно проверки UI Automation",
+                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18)
+                },
+                WindowStartupLocation = WindowStartupLocation.CenterScreen
+            };
+            owner.Show();
+            var panel = new SemanticControlWindow(owner);
+            panel.Closed += (_, _) => Shutdown();
+            panel.Show();
+            return;
+        }
         if (e.Args.Length > 0 && e.Args[0] is "--opsdock-scroll-status" or "--opsdock-scroll")
         {
             Shutdown(await QaScrollBroker.RunCliAsync(e.Args));
@@ -121,7 +143,7 @@ public partial class App : System.Windows.Application
                 return;
             }
 
-            AgentLauncherProvisioner.Ensure(AppPaths.LauncherPath);
+            if (!ConsumerBuild.Enabled) AgentLauncherProvisioner.Ensure(AppPaths.LauncherPath);
             _services = ConfigureServices();
             CursorPreviewRendering.Milestone("schema:start");
             await _services.GetRequiredService<SchemaMigrator>().MigrateAsync();
@@ -272,8 +294,7 @@ public partial class App : System.Windows.Application
         _ = Dispatcher.InvokeAsync(() =>
         {
             var current = ConsumerAppearance.Read();
-            if ((current.Theme == "system" || current.Accent == "system") &&
-                _services?.GetService<ThemeManager>() is { } themes)
+            if (_services?.GetService<ThemeManager>() is { } themes)
             {
                 current.Apply(this, themes);
                 RefreshConsumerIcon();
@@ -358,7 +379,7 @@ public partial class App : System.Windows.Application
         base.OnExit(e);
     }
 
-    private static ServiceProvider ConfigureServices()
+    private ServiceProvider ConfigureServices()
     {
         var services = new ServiceCollection();
         services.AddSingleton(new SqliteConnectionFactory(AppPaths.DatabasePath));
@@ -414,31 +435,35 @@ public partial class App : System.Windows.Application
             provider.GetRequiredService<ISettingsRepository>(),
             provider.GetRequiredService<WindowsThemeProvider>(),
             Path.Combine(AppPaths.RootDirectory, "Settings.json")));
+#if OPSDOCK_CONSUMER_VALIDATION
+        if (_startupQaAgent is { } fake) services.AddSingleton<IAgentController>(fake);
+#endif
         services.AddSingleton<ShellWindow>();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }
 
     private System.Windows.Threading.DispatcherTimer? _consumerIconTimer;
-    private AgentStatus _consumerAgentStatus = AgentStatus.Unknown;
     private ConsumerIconState _consumerShareState = ConsumerIconState.Waiting;
-    private bool _readingConsumerAgent;
+    private DateOnly _lastConsumerSeasonDay;
 
     private void StartConsumerStatus()
     {
         if (!ConsumerBuild.Enabled) return;
-        _consumerIconTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        _consumerIconTimer.Tick += async (_, _) => await RefreshConsumerAgentStatus();
+        _lastConsumerSeasonDay = DateOnly.FromDateTime(DateTime.Today);
+        _consumerIconTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _consumerIconTimer.Tick += (_, _) =>
+        {
+            var day = DateOnly.FromDateTime(DateTime.Today);
+            if (day == _lastConsumerSeasonDay || _exitStarted) return;
+            _lastConsumerSeasonDay = day;
+            if(_services?.GetService<ThemeManager>() is { } themes)
+            {
+                ConsumerAppearance.Read().ApplySeason(this,DateTime.Today,themes);
+                RefreshConsumerIcon();
+            }
+        };
         _consumerIconTimer.Start();
-        _ = RefreshConsumerAgentStatus();
-    }
-
-    private async Task RefreshConsumerAgentStatus()
-    {
-        if (_exitStarted || _readingConsumerAgent || _services?.GetService<IAgentController>() is not { } controller) return;
-        _readingConsumerAgent = true;
-        try { _consumerAgentStatus = await controller.GetStatusAsync(); }
-        catch { _consumerAgentStatus = AgentStatus.Unknown; }
-        finally { _readingConsumerAgent = false; if (!_exitStarted) RefreshConsumerIcon(); }
+        RefreshConsumerIcon();
     }
 
     internal void ConsumerShareState(ConsumerIconState value)
@@ -451,8 +476,8 @@ public partial class App : System.Windows.Application
     private void RefreshConsumerIcon()
     {
         if (!ConsumerBuild.Enabled || _exitStarted || _trayIcon is null) return;
-        var iconState = ConsumerStatusIcon.Resolve(_consumerShareState, _startupPult?.IsBusy == true, _consumerAgentStatus);
-        _trayIcon.Text = "OpsDock · " + ConsumerStatusIcon.Describe(iconState);
+        var iconState = ConsumerStatusIcon.Resolve(_consumerShareState, _startupPult?.IsBusy == true, AgentStatus.Unknown);
+        _trayIcon.Text = "OpsDock · " + (iconState == ConsumerIconState.Waiting ? ConsumerAppearance.Tr("локальный MCP · готов", "local MCP ready") : ConsumerStatusIcon.Describe(iconState));
     }
 
     private void InitializeTrayIcon()
@@ -540,8 +565,8 @@ public partial class App : System.Windows.Application
             _trayMenu.Items.Add(item);
         }
         Add("Открыть OpsDock", "Open OpsDock", "\uE80F", RestoreWindow);
-        Add("Показать экран", "Share screen", "\uE7F4", () => { RestoreWindow(); _shellWindow?.ShowScreenView(); });
-        Add("Статистика", "Statistics", "\uE9D2", () => { RestoreWindow(); _shellWindow?.OpenConsumerStatistics(); });
+        Add("Управление через ChatGPT", "Control with ChatGPT", "\uE7F4", () => { RestoreWindow(); _shellWindow?.OpenSemanticControl(); });
+        Add("Локальное голосовое управление", "Local voice control", "\uE720", () => { RestoreWindow(); _shellWindow?.OpenSemanticControl(localVoice:true); });
         Add("Настройки", "Settings", "\uE713", () => { RestoreWindow(); _shellWindow?.OpenConsumerSettings(); });
         _trayMenu.Items.Add(new Forms.ToolStripSeparator());
         Add("Выход", "Quit", "\uE8BB", CloseConsumerApplication);

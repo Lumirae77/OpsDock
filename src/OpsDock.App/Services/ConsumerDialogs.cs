@@ -35,7 +35,16 @@ internal static class ConsumerDialogs
         card.CornerRadius = reflection.CornerRadius = new CornerRadius(SurfaceRadius);
         card.BorderThickness = new Thickness(1);
         System.Windows.Automation.AutomationProperties.SetAutomationId(card, "ConsumerDialogSurface");
-        card.SetResourceReference(Border.BackgroundProperty,"ConsumerGlassBrush");
+        card.SetResourceReference(Border.BackgroundProperty,"ConsumerHeroGlassBrush");
+        if(card.Child is Grid interior)
+        {
+            var sheen=new Border{Margin=new Thickness(1),CornerRadius=new CornerRadius(SurfaceRadius-1),IsHitTestVisible=false};
+            sheen.SetResourceReference(Border.BackgroundProperty,"ConsumerHeroSheenBrush");
+            interior.Children.Insert(0,sheen);
+            var rim=new Border{Margin=new Thickness(1),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(SurfaceRadius-1),IsHitTestVisible=false};
+            rim.SetResourceReference(Border.BorderBrushProperty,"ConsumerHeroRimBrush");
+            interior.Children.Add(rim);
+        }
         card.SetResourceReference(Border.BorderBrushProperty,"ConsumerEdgeBrush");
         background.SetResourceReference(System.Windows.Controls.Panel.BackgroundProperty, "ConsumerBackdropBrush");
         Viewbox? ambient = null;

@@ -47,6 +47,7 @@
                     <Button Content="&#x41F;&#x443;&#x43B;&#x44C;&#x442;&#x20;&#x41F;&#x41A;" Click="OpenLocalActions_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,8,0,2" />
                     <Button Content="Действия Windows" AutomationProperties.AutomationId="OpenWindowsActions" Click="WindowsActions_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,2" />
                     <Button Content="Показ экрана" AutomationProperties.AutomationId="OpenScreenView" Click="ScreenView_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,2" />
+                    <Button Content="Управление без мыши" AutomationProperties.AutomationId="OpenSemanticControl" Click="SemanticControl_Click" Style="{StaticResource QuietButtonStyle}" Margin="0,2" />
                 </StackPanel>
 
                 <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBackgroundBrush}"
@@ -167,8 +168,8 @@
     <Grid x:Name="ConsumerHome" Visibility="Collapsed" ClipToBounds="True" TextElement.FontFamily="Segoe UI Variable Text, Segoe UI" Background="{DynamicResource ConsumerHomeBackdropBrush}">
       <Grid.Resources>
                 <Style x:Key="ConsumerPrimaryAction" TargetType="Button">
-          <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
-          <Setter Property="Background" Value="{DynamicResource PanelRaisedBackgroundBrush}"/>
+          <Setter Property="Foreground" Value="{DynamicResource ConsumerPrimaryInkBrush}"/>
+          <Setter Property="Background" Value="{DynamicResource ConsumerPrimarySurfaceBrush}"/>
           <Setter Property="BorderBrush" Value="{DynamicResource ConsumerEdgeBrush}"/>
           <Setter Property="Padding" Value="17,12"/>
           <Setter Property="FontWeight" Value="SemiBold"/>
@@ -231,18 +232,8 @@
       </Grid.Resources>
       <Grid.ContextMenu>
         <ContextMenu Style="{StaticResource ConsumerMenu}" Opened="ConsumerContext_Opened" AutomationProperties.AutomationId="ConsumerContextMenu">
-          <MenuItem Header="{DynamicResource CShow}" Click="ScreenView_Click" Style="{StaticResource ConsumerMenuItem}">
-            <MenuItem.Icon>
-              <TextBlock Text="&#xE7F4;" FontSize="16"
-                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
-            </MenuItem.Icon>
-          </MenuItem>
-          <MenuItem Header="{DynamicResource CMenuStats}" Click="ConsumerStatistics_Click" Style="{StaticResource ConsumerMenuItem}">
-            <MenuItem.Icon>
-              <TextBlock Text="&#xE9D2;" FontSize="16"
-                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/>
-            </MenuItem.Icon>
-          </MenuItem>
+          <MenuItem Header="{DynamicResource CChatGpt}" AutomationProperties.AutomationId="ConsumerSemanticControl" Click="SemanticControl_Click" Style="{StaticResource ConsumerMenuItem}"><MenuItem.Icon><TextBlock Text="&#xE8BD;" FontSize="16" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/></MenuItem.Icon></MenuItem>
+          <MenuItem Header="{DynamicResource CLocalVoice}" AutomationProperties.AutomationId="ConsumerLocalVoiceControl" Click="LocalVoiceControl_Click" Style="{StaticResource ConsumerMenuItem}"><MenuItem.Icon><TextBlock Text="&#xE720;" FontSize="16" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}"/></MenuItem.Icon></MenuItem>
           <MenuItem Header="{DynamicResource CSettings}" Click="ConsumerSettings_Click" Style="{StaticResource ConsumerMenuItem}">
             <MenuItem.Icon>
               <TextBlock Text="&#xE713;" FontSize="16"
@@ -265,6 +256,7 @@
       </Grid.ContextMenu>
 
       <Border Background="{DynamicResource ConsumerSceneLightBrush}" IsHitTestVisible="False"/>
+      <Border Background="{DynamicResource ConsumerSeasonalTintBrush}" Visibility="{DynamicResource ConsumerSeasonalVisibility}" IsHitTestVisible="False"/>
       <Viewbox x:Name="ConsumerHaloNear" Stretch="Fill" IsHitTestVisible="False"
                Margin="-50,-30,-50,-32" Opacity=".93">
         <Canvas Width="1100" Height="720" ClipToBounds="True">
@@ -296,12 +288,148 @@
         </Canvas>
       </Viewbox>
 
+      <!-- Static edge artwork is outside the scroll content and never receives input.
+           Distinct artwork is shown only for its holiday; all are collapsed in Off/high contrast. -->
+      <Grid x:Name="ConsumerWinterArtwork" Visibility="{DynamicResource ConsumerWinterVisibility}" IsHitTestVisible="False" ClipToBounds="True">
+        <!-- Festive garland: gold cord, individual colored bulbs and restrained glows. -->
+        <Viewbox Height="76" Stretch="Fill" VerticalAlignment="Top" Margin="8,-6,8,0">
+          <Canvas Width="900" Height="96">
+            <Path Data="M 0,7 Q 90,100 180,17 Q 270,100 360,17 Q 450,100 540,17 Q 630,100 720,17 Q 810,100 900,7" Stroke="#816CAA86" StrokeThickness="5"/>
+            <Path Data="M 0,7 Q 90,100 180,17 Q 270,100 360,17 Q 450,100 540,17 Q 630,100 720,17 Q 810,100 900,7" Stroke="#F3C67C" StrokeThickness="1.6"/>
+            <Path Data="M 49,40 l0,11 M 90,54 l0,12 M 132,41 l0,11 M 226,43 l0,11 M 270,57 l0,12 M 312,43 l0,11 M 408,43 l0,11 M 450,57 l0,12 M 492,43 l0,11 M 588,43 l0,11 M 630,57 l0,12 M 672,43 l0,11 M 768,43 l0,11 M 810,54 l0,12 M 852,40 l0,11" Stroke="#E6D39E" StrokeThickness="1.3"/>
+            <Ellipse Canvas.Left="41" Canvas.Top="45" Width="16" Height="21" Fill="#36FFD67D"/>
+            <Ellipse Canvas.Left="45" Canvas.Top="51" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="82" Canvas.Top="61" Width="16" Height="22" Fill="#3663E6CB"/>
+            <Ellipse Canvas.Left="86" Canvas.Top="67" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="128" Canvas.Top="52" Width="8" Height="13" Fill="#FF99A2"/>
+            <Ellipse Canvas.Left="222" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="266" Canvas.Top="69" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="308" Canvas.Top="54" Width="8" Height="13" Fill="#F8AAB0"/>
+            <Ellipse Canvas.Left="404" Canvas.Top="54" Width="8" Height="13" Fill="#FFE2A3"/>
+            <Ellipse Canvas.Left="446" Canvas.Top="69" Width="8" Height="13" Fill="#84F8DC"/>
+            <Ellipse Canvas.Left="488" Canvas.Top="54" Width="8" Height="13" Fill="#F8AAB0"/>
+            <Ellipse Canvas.Left="584" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="626" Canvas.Top="69" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="668" Canvas.Top="54" Width="8" Height="13" Fill="#FF99A2"/>
+            <Ellipse Canvas.Left="764" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="806" Canvas.Top="66" Width="8" Height="13" Fill="#84F8DC"/>
+            <Ellipse Canvas.Left="848" Canvas.Top="51" Width="8" Height="13" Fill="#F8AAB0"/>
+          </Canvas>
+        </Viewbox>
+        <!-- Editorial evergreen silhouette, frosted branch contours, warm gold star and baubles. -->
+        <Viewbox Width="196" Height="242" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,9,10" Opacity=".97">
+          <Canvas Width="196" Height="242">
+            <Ellipse Canvas.Left="17" Canvas.Top="214" Width="160" Height="19" Fill="#4058D8CF"/>
+            <Path Data="M 88,195 L 108,195 112,222 85,222 Z" Fill="#A5775A" Stroke="#E1B980" StrokeThickness="1.5"/>
+            <Path Data="M98,29 L134,83 118,80 151,122 132,117 176,174 151,169 191,207 Q98,221 5,207 L45,169 20,174 64,117 45,122 78,80 62,83 Z" Stroke="#8FE7CF" StrokeThickness="2">
+              <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#36B690" Offset="0"/><GradientStop Color="#11735C" Offset=".55"/><GradientStop Color="#123A42" Offset="1"/></LinearGradientBrush></Path.Fill>
+            </Path>
+            <Path Data="M98,30 L63,83 84,77 58,116 79,110 34,167 60,158 22,199 M98,30 L133,83 112,77 141,116 117,110 162,167 137,158 175,199" Stroke="#78D7BE" StrokeThickness="2" StrokeLineJoin="Round" Opacity=".67"/>
+            <Path Data="M77,82 Q98,94 119,81 M61,121 Q99,144 138,121 M43,168 Q99,194 157,167" Stroke="#FFE0A0" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Path Data="M98,4 L102,17 116,17 104,25 109,38 98,30 87,38 92,25 80,17 94,17 Z" Fill="#F8D490" Stroke="#FFF1C7" StrokeThickness="1.2"/>
+            <Ellipse Canvas.Left="90" Canvas.Top="52" Width="13" Height="13" Fill="#FFC95B" Stroke="#FFF1C7" StrokeThickness="1"/>
+            <Ellipse Canvas.Left="72" Canvas.Top="95" Width="10" Height="10" Fill="#FF777D"/>
+            <Ellipse Canvas.Left="110" Canvas.Top="97" Width="12" Height="12" Fill="#8FEAD0"/>
+            <Ellipse Canvas.Left="88" Canvas.Top="127" Width="13" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="132" Canvas.Top="142" Width="12" Height="12" Fill="#FF777D"/>
+            <Ellipse Canvas.Left="55" Canvas.Top="145" Width="13" Height="13" Fill="#8FEAD0"/>
+            <Ellipse Canvas.Left="62" Canvas.Top="179" Width="12" Height="12" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="113" Canvas.Top="181" Width="14" Height="14" Fill="#FF777D"/>
+            <Ellipse Canvas.Left="151" Canvas.Top="187" Width="9" Height="9" Fill="#9FF8E4"/>
+            <Path Data="M 36,210 Q54,211 69,209 M129,211 Q147,212 166,208" Stroke="#D4F8E8" StrokeThickness="2" Opacity=".65"/>
+          </Canvas>
+        </Viewbox>
+        <!-- Matching frosted gifts, offset from the hero. -->
+        <Viewbox Width="173" Height="146" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="11,0,0,12">
+          <Canvas Width="173" Height="146">
+            <Ellipse Canvas.Left="4" Canvas.Top="126" Width="163" Height="14" Fill="#3854B5AF"/>
+            <Rectangle Canvas.Left="15" Canvas.Top="62" Width="82" Height="65" RadiusX="8" RadiusY="8" Fill="#E92B9E88" Stroke="#78E4CF" StrokeThickness="1.5"/>
+            <Rectangle Canvas.Left="81" Canvas.Top="90" Width="68" Height="40" RadiusX="6" RadiusY="6" Fill="#EBD65363" Stroke="#FFD7A1" StrokeThickness="1.5"/>
+            <Path Data="M15,78 H97 M55,62 V127 M81,103 H149 M116,90 V130" Stroke="#EAC889" StrokeThickness="4"/>
+            <Path Data="M55,62 C17,36 36,25 55,61 C69,29 96,37 55,62 M116,90 C92,71 107,66 116,90 C127,70 143,72 116,90" Stroke="#F7D69A" StrokeThickness="3" StrokeLineJoin="Round"/>
+            <Path Data="M18,17 l0,29 M5,31 h26 M9,22 l18,18 M27,22 l-18,18 M151,16 v23 M140,27 h22" Stroke="#A7EDE4" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".8"/>
+          </Canvas>
+        </Viewbox>
+              <Viewbox Stretch="Fill" IsHitTestVisible="False"><Canvas Width="1100" Height="720">
+            <Path Data="M70,177 v22 M59,188 h22 M62,180 l16,16 M78,180 l-16,16" Stroke="#D5FFFFFF" StrokeThickness="1.7" Opacity=".9"/>
+            <Path Data="M203,122 v16 M195,130 h16 M197,124 l12,12 M209,124 l-12,12" Stroke="#EA9BFFE7" StrokeThickness="1.5" Opacity=".83"/>
+            <Path Data="M1040,177 v24 M1028,189 h24 M1032,181 l16,16 M1048,181 l-16,16" Stroke="#D5FFFFFF" StrokeThickness="1.8" Opacity=".9"/>
+            <Path Data="M928,266 v18 M919,275 h18 M922,269 l12,12 M934,269 l-12,12" Stroke="#E8FFD77A" StrokeThickness="1.4" Opacity=".76"/>
+            <Path Data="M171,426 v17 M162,434 h18 M165,428 l12,12 M177,428 l-12,12" Stroke="#C5C6FFF0" StrokeThickness="1.4" Opacity=".87"/>
+            <Path Data="M1010,392 v16 M1002,400 h16 M1004,394 l12,12 M1016,394 l-12,12" Stroke="#E8FFFFFF" StrokeThickness="1.4" Opacity=".75"/>
+            <Ellipse Canvas.Left="95" Canvas.Top="300" Width="6" Height="6" Fill="#E8FFD77A" Opacity=".7"/>
+            <Ellipse Canvas.Left="250" Canvas.Top="535" Width="5" Height="5" Fill="#E8FFFFFF" Opacity=".8"/>
+            <Ellipse Canvas.Left="953" Canvas.Top="482" Width="6" Height="6" Fill="#E8B1FFE8" Opacity=".75"/>
+            <Ellipse Canvas.Left="1043" Canvas.Top="310" Width="4" Height="4" Fill="#E8FFFFFF" Opacity=".9"/>
+        </Canvas></Viewbox>
+</Grid>
+      <Grid x:Name="ConsumerHalloweenArtwork" Visibility="{DynamicResource ConsumerHalloweenVisibility}" IsHitTestVisible="False" ClipToBounds="True">
+        <!-- Fine copper linework, dusk moon and asymmetrical pumpkin still life. -->
+        <Viewbox Width="154" Height="122" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="17,15,0,0">
+          <Canvas Width="154" Height="122">
+            <Path Data="M1,1 L1,99 M1,1 H132 M1,1 L91,91 M1,34 Q24,28 34,1 M1,61 Q43,47 61,1 M1,89 Q68,68 89,1" Stroke="#DCBF7547" StrokeThickness="1.2"/>
+            <Ellipse Canvas.Left="83" Canvas.Top="11" Width="44" Height="44" Fill="#A6FFCA85"/>
+            <Path Data="M 107,8 C 93,18 94,42 115,51 C 92,55 82,37 84,25 C 86,16 97,9 107,8 Z" Fill="#D8FFD79D"/>
+          </Canvas>
+        </Viewbox>
+        <Viewbox Width="178" Height="151" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,0,13">
+          <Canvas Width="178" Height="151">
+            <Ellipse Canvas.Left="5" Canvas.Top="126" Width="170" Height="17" Fill="#554F2117"/>
+            <Path Data="M28,122 C3,106 12,64 46,58 C62,38 104,43 117,59 C155,56 172,102 147,125 Q84,150 28,122 Z" Stroke="#FBE2A2" StrokeThickness="1.4">
+              <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FFB251" Offset="0"/><GradientStop Color="#DA702A" Offset=".48"/><GradientStop Color="#74301F" Offset="1"/></LinearGradientBrush></Path.Fill>
+            </Path>
+            <Path Data="M51,57 C20,76 28,120 57,132 M72,50 C53,79 58,118 76,139 M99,50 C121,81 116,120 103,139 M121,59 C151,81 144,120 125,133" Stroke="#E5FFD49A" StrokeThickness="1.5" Opacity=".75"/>
+            <Path Data="M75,53 L78,33 Q89,24 100,27 L94,51 Z" Fill="#85764C" Stroke="#D5AC70" StrokeThickness="1.2"/>
+            <Path Data="M91,32 C106,17 131,19 137,35 C142,48 120,46 123,35" Stroke="#CE9D6B" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Canvas>
+        </Viewbox>
+        <Viewbox Width="174" Height="166" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,13,16">
+          <Canvas Width="174" Height="166">
+            <Path Data="M 87,2 V44 M 45,43 Q87,14 129,43 L118,142 Q87,161 56,142 Z" Fill="#542D26" Stroke="#FFAB64" StrokeThickness="2"/>
+            <Path Data="M 58,47 Q87,29 116,47 L108,129 Q87,141 66,129 Z" Fill="#CCFF9C43"/>
+            <Path Data="M87,49 L87,132 M67,48 L70,131 M107,48 L104,131" Stroke="#FFF0B7" StrokeThickness="1.4"/>
+            <Path Data="M44,43 H130 M52,145 H122 M56,155 H118" Stroke="#ECD7A0" StrokeThickness="2"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
+      <Grid x:Name="ConsumerValentineArtwork" Visibility="{DynamicResource ConsumerValentineVisibility}" IsHitTestVisible="False" ClipToBounds="True">
+        <Viewbox Width="172" Height="170" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12">
+          <Canvas Width="172" Height="170">
+            <Path Data="M86,149 C27,103 5,77 21,47 C36,17 72,19 86,49 C100,19 136,17 151,47 C167,77 145,103 86,149 Z" Fill="{DynamicResource ConsumerSeasonalArtworkFillBrush}" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="2.3"/>
+            <Path Data="M86,129 C41,95 23,66 40,43 C53,28 77,39 86,65 C95,39 119,28 132,43 C149,66 131,95 86,129 Z" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1.3"/>
+          </Canvas>
+        </Viewbox>
+        <Viewbox Width="155" Height="145" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12">
+          <Canvas Width="155" Height="145">
+            <Path Data="M155,5 C70,15 21,51 34,99 C41,126 93,134 124,108 C151,84 130,49 101,55 C77,61 76,84 92,96" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Path Data="M92,96 C76,85 62,74 69,62 C75,50 88,55 92,65 C96,55 109,50 115,62 C122,74 108,85 92,96 Z" Fill="#A8F58DAD" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1.2"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
+      <Grid x:Name="ConsumerEarthArtwork" Visibility="{DynamicResource ConsumerEarthVisibility}" IsHitTestVisible="False" ClipToBounds="True">
+        <Viewbox Width="170" Height="170" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12">
+          <Canvas Width="170" Height="170">
+            <Ellipse Canvas.Left="8" Canvas.Top="8" Width="154" Height="154" Fill="#4A65C8B3" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="2.1"/>
+            <Ellipse Canvas.Left="47" Canvas.Top="8" Width="76" Height="154" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1"/>
+            <Path Data="M11,85 H159 M25,41 Q85,63 145,41 M25,129 Q85,107 145,129" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1.1"/>
+            <Path Data="M28,59 L47,35 68,40 77,57 65,72 73,93 53,99 35,83 Z M97,34 L124,45 145,68 128,79 110,64 96,80 105,98 124,108 103,137 83,116 83,87 91,69 Z" Fill="{DynamicResource ConsumerSeasonalArtworkFillBrush}" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1"/>
+          </Canvas>
+        </Viewbox>
+        <Viewbox Width="154" Height="172" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12">
+          <Canvas Width="154" Height="172">
+            <Path Data="M77,164 Q91,98 77,49 M77,116 Q50,81 19,62 M82,91 Q112,60 143,37" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Path Data="M77,48 C26,42 31,6 51,3 C82,3 91,26 77,48 Z M63,100 C19,109 9,78 2,53 C40,51 64,68 63,100 Z M96,76 C102,39 127,21 153,29 C143,63 124,82 96,76 Z" Fill="{DynamicResource ConsumerSeasonalArtworkFillBrush}" Stroke="{DynamicResource ConsumerSeasonalArtworkEdgeBrush}" StrokeThickness="1.6"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
         <StackPanel MaxWidth="580" Margin="28,30,28,30" VerticalAlignment="Center" HorizontalAlignment="Stretch">
-            <Border x:Name="ConsumerHero" Style="{StaticResource ConsumerGlassCard}" CornerRadius="27" Padding="0"
+            <Border x:Name="ConsumerHero" Style="{StaticResource ConsumerGlassCard}" Background="{DynamicResource ConsumerHeroGlassBrush}" CornerRadius="27" Padding="0"
                     MaxWidth="452" HorizontalAlignment="Stretch">
               <Grid>
+                <Border Margin="1" CornerRadius="26" Background="{DynamicResource ConsumerHeroSheenBrush}" IsHitTestVisible="False"/>
                 <Border x:Name="ConsumerReflection" CornerRadius="26" IsHitTestVisible="False"/>
+                <Border Margin="1.4" CornerRadius="25" BorderThickness="1" BorderBrush="{DynamicResource ConsumerHeroRimBrush}" IsHitTestVisible="False"/>
                 <StackPanel Margin="30,25,30,27">
                     <Grid Height="68" Margin="0,0,0,14">
                         <Grid.ColumnDefinitions>
@@ -341,17 +469,14 @@
                                FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="32" FontWeight="SemiBold"/>
                     <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" Text="{DynamicResource CHero}" Foreground="{DynamicResource SecondaryTextBrush}"
                                FontSize="14" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,20"/>
-                    <Button x:Name="ConsumerShowButton" Style="{StaticResource ConsumerPrimaryAction}" MinHeight="46" Width="239" Click="ScreenView_Click"
-                            AutomationProperties.Name="{DynamicResource CShow}"
-                            AutomationProperties.AutomationId="ConsumerShowScreen">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="M 1,2 L 13,2 L 13,9 L 1,9 Z M 5,12 L 9,12" Width="15" Height="15"
-                                  Stretch="Uniform" Stroke="{DynamicResource ButtonAccentBrush}" StrokeThickness="1.7"
-                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,9,0"/>
-                            <TextBlock Text="{DynamicResource CShow}" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                        </StackPanel>
-                    </Button>
-                    <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" Text="{DynamicResource COnly}" TextWrapping="Wrap" TextAlignment="Center"
+                    <Border Background="{DynamicResource ConsumerSeasonalFillBrush}" BorderBrush="{DynamicResource ConsumerSeasonalEdgeBrush}" BorderThickness="1" CornerRadius="10" Padding="10,5" HorizontalAlignment="Center" Margin="0,0,0,12" Visibility="{DynamicResource ConsumerSeasonalVisibility}">
+                        <TextBlock Text="{DynamicResource ConsumerSeasonalLabel}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="12" TextAlignment="Center"/>
+                    </Border>
+                    <Button x:Name="ConsumerSemanticButton" Style="{StaticResource ConsumerPrimaryAction}" MinHeight="46" Width="275" Click="SemanticControl_Click"
+                            Content="{DynamicResource CChatGpt}" AutomationProperties.Name="{DynamicResource CChatGpt}" AutomationProperties.AutomationId="ConsumerOpenSemantic" ToolTip="{DynamicResource CChatGptHint}"/>
+                    <Button x:Name="ConsumerLocalVoiceButton" Style="{StaticResource ConsumerPrimaryAction}" Background="{DynamicResource ConsumerGlassBrush}" Foreground="{DynamicResource PrimaryTextBrush}" BorderBrush="{DynamicResource ConsumerEdgeBrush}" MinHeight="46" Width="275" Margin="0,9,0,0" Click="LocalVoiceControl_Click"
+                            Content="{DynamicResource CLocalVoice}" AutomationProperties.Name="{DynamicResource CLocalVoice}" AutomationProperties.AutomationId="ConsumerOpenLocalVoice" ToolTip="{DynamicResource CLocalVoiceHint}"/>
+                    <TextBlock FontFamily="{DynamicResource ConsumerSmallFont}" x:Name="ConsumerTipText" Text="{DynamicResource CTip0}" AutomationProperties.AutomationId="ConsumerTip" TextWrapping="Wrap" TextAlignment="Center"
                                Foreground="{DynamicResource MutedTextBrush}" FontSize="11" Margin="0,10,0,0"/>
                 </StackPanel>
               </Grid>
@@ -496,30 +621,6 @@
             </StackPanel>
         </StackPanel>
       </ScrollViewer>
-    </Grid>
-    <Grid x:Name="ConsumerIntro" Visibility="Collapsed" Background="{DynamicResource AppBackgroundBrush}"
-          TextElement.FontFamily="Segoe UI Variable Text, Segoe UI">
-      <StackPanel x:Name="ConsumerIntroStartPanel" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" Margin="26">
-        <Button x:Name="ConsumerStartCommander" AutomationProperties.AutomationId="ConsumerStartCommander"
-                Click="ConsumerStartCommander_Click" IsEnabled="False" Visibility="Hidden"
-                Content="{DynamicResource CEnableCommander}" Style="{StaticResource QuietButtonStyle}"
-                MinWidth="254" MinHeight="52" Padding="24,12" FontSize="14" FontWeight="SemiBold"/>
-        <TextBlock x:Name="ConsumerCommanderStatus" AutomationProperties.LiveSetting="Polite"
-                   FontFamily="{DynamicResource ConsumerSmallFont}" FontSize="12"
-                   Foreground="{DynamicResource SecondaryTextBrush}" TextAlignment="Center"
-                   Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-      </StackPanel>
-      <StackPanel x:Name="ConsumerIntroVerifyPanel" Visibility="Collapsed" MaxWidth="375"
-                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="26">
-        <TextBlock Text="{DynamicResource CVerifyDevice}" TextAlignment="Center" TextWrapping="Wrap" FontSize="26"
-                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
-        <TextBlock Text="{DynamicResource CVerifyInstruction}" TextAlignment="Center" TextWrapping="Wrap" FontSize="14"
-                   Margin="0,10,0,0" FontFamily="{DynamicResource ConsumerSmallFont}" Foreground="{DynamicResource SecondaryTextBrush}"/>
-        <TextBlock x:Name="ConsumerVerifyCode" TextAlignment="Center" FontFamily="Consolas" FontSize="26"
-                   Margin="0,16,0,0" Foreground="{DynamicResource AccentBrush}"/>
-        <TextBlock Text="{DynamicResource CVerifyWait}" TextAlignment="Center" TextWrapping="Wrap" FontSize="12"
-                   Margin="0,20,0,0" FontFamily="{DynamicResource ConsumerSmallFont}" Foreground="{DynamicResource SecondaryTextBrush}"/>
-      </StackPanel>
     </Grid>
     </Grid>
 </Window>

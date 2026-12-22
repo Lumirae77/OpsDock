@@ -16,6 +16,9 @@ public partial class App
     private async Task VerifyConsumerPanelsAsync(ShellWindow home)
     {
         await Until(() => (home.FindName("ConsumerHome") as FrameworkElement)?.IsVisible == true);
+        // Existing neutral glass/rose/teal appearance assertions are for the
+        // normal palette; seasonal artwork has separate startup QA coverage.
+        (Services.ConsumerAppearance.Read() with {SeasonalThemes=false}).ApplySeason(this,DateTime.Today);
         if (Services.ConsumerAppearance.Read().Theme == "light" && !SystemParameters.HighContrast)
         {
             var glass = (LinearGradientBrush)home.FindResource("ConsumerGlassBrush");
@@ -134,7 +137,8 @@ public partial class App
         await Inspect(home.OpenConsumerSettings, window =>
         {
             if (!Elements(window).OfType<Button>().Any(e => AutomationProperties.GetAutomationId(e) == "ConsumerSettingsDone" && e.FontSize == 13) ||
-                Elements(window).OfType<ComboBox>().Count() != 3 ||
+                !Elements(window).OfType<System.Windows.Controls.CheckBox>().Any(e => AutomationProperties.GetAutomationId(e) == "ConsumerSeasonalThemes") ||
+                Elements(window).OfType<ComboBox>().Count() != 4 ||
                 !Elements(window).OfType<ComboBox>().Any(box => box.Items.Count == 7))
                 throw new InvalidOperationException("A settings control is missing.");
             if (window.Content is FrameworkElement view)

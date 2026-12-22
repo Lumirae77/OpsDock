@@ -1,0 +1,5 @@
+# OpsDock — work instructions
+Read PASSPORT.md, TECH.md, INPUTS.md, ROADMAP.md, ACCEPTANCE.md and STATUS.md before development. Source is this checkout, base commit be5cfa28c2f1975d5ca199bfe890bc775019797b; local previous checkout on Tutunya was 93b2244450241778d97e17db49d150338744cec3. Never overwrite another checkout, existing installation or unrelated changes.
+Work toward the full accepted product; build, test, fix and continue. Nickita tests manual scenarios at the end. Use scoped project skills in .agents/skills when relevant and independent work when useful. No public release without explicit approval.
+Keep input and observation scope explicit: no global fallback in Strict pointer-free mode, no elevation, no silent sharing, no action after Stop or target change. Do not retry unknown dispatches. Distinguish built, simulated, Windows live, Free Desktop and Free Web evidence.
+Development root E:\Development\OpsDock; store source, versions, tests, docs and artifacts inside that root. Source tree is separable from versions. No credentials in docs or source.

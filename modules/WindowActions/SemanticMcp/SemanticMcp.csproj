@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>OpsDock.SemanticMcp</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Checks/**/*.cs" />
+    <Compile Include="../../../src/OpsDock.App/SemanticConnectionConfig.cs" Link="SemanticConnectionConfig.cs" />
+    <InternalsVisibleTo Include="OpsDock.SemanticMcp.Checks" />
+  </ItemGroup>
+</Project>

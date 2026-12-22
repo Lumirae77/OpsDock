@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.4" />
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <Resource Include="..\..\assets\brand\OpsDock.png" Link="Assets\OpsDock.png" />
     <Resource Include="..\..\assets\brand\OpsDock.Hero.png" Link="Assets\OpsDock.Hero.png" />
     <Resource Include="..\..\assets\brand\OpsDock.Taskbar.ico" Link="Assets\OpsDock.Taskbar.ico" />
@@ -61,7 +63,7 @@
     <Title>OpsDock</Title>
     <Product>OpsDock</Product>
     <Company>Independent user project</Company>
-    <Description>Unofficial local control and diagnostics panel for Desktop Commander Remote.</Description>
+    <Description>Local window control, MCP and offline voice integration.</Description>
     <!-- This is a WPF startup: manifest configures DPI before the WPF HWND; WinForms here is used only for the tray. --><NoWarn>$(NoWarn);WFO0003</NoWarn><ApplicationManifest>CursorPreview.manifest</ApplicationManifest><ApplicationIcon Condition="'$(ApplicationIcon)' == ''">..\..\assets\brand\OpsDock.ico</ApplicationIcon>
   </PropertyGroup>
 

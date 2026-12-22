@@ -1,0 +1,5 @@
+# OpsDock — архитектура
+Существующие компоненты: ScreenView capture/session, WindowActions, VoiceActions, WindowsShell, ScreenBridge, WPF Shell, SQLite. Изоляция разрешений просмотра и действия обязательна.
+Новый локальный путь: MCP stdio console → случайный current-user named pipe → видимая WPF SemanticControlWindow → локальный grant, ref snapshot → SemanticWindowBackend (Windows UIA). JSON‑line с лимитами и сроком. Native UIA прямые Invoke/Toggle/Selection/Expand/Value/Scroll. Привязка HWND/PID/время старта, одноразовые ref на 30 секунд; немедленный отзыв при Stop; неподдерживаемые контролы не получают координатный fallback. Поставщик UIA может сам изменить foreground, поэтому отзыв с неопределённым результатом. Cursor marker display-only, не виртуальное HID-устройство.
+Существующий Desktop Commander и ScreenBridge не заменены. Новый MCP локальный и без публичного listener; Free Web transport требует отдельной приёмки. Не включать публичный relay рабочей машины до явного локального сопряжения и тестов.
+Cross-build: .NET 10.0.404, Windows SDK 10.0.26100.57, WPF net10.0-windows. Native QA только на Windows; GitHub исходная ветка main.

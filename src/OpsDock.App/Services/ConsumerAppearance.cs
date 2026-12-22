@@ -7,7 +7,7 @@ using OpsDock.Infrastructure.Windows;
 
 namespace OpsDock.App.Services;
 
-internal sealed record ConsumerAppearance(string Language, string Theme, string Accent, bool LiveBackground = true, bool OptimizedCapture = true)
+internal sealed record ConsumerAppearance(string Language, string Theme, string Accent, bool LiveBackground = true, bool OptimizedCapture = true, bool SeasonalThemes = true, int VoiceRate = 0, string? VoiceModelPath = null)
 {
     internal static readonly string[] AccentChoices =
         ["system", "#65B5D9", "#2DD4BF", "#818CF8", "#A78BFA", "#D78398", "#D1A758", "#64748B"];
@@ -29,7 +29,8 @@ internal sealed record ConsumerAppearance(string Language, string Theme, string 
 
     internal ConsumerAppearance Normalize() => new(ConsumerLocale.Normalize(Language),
         Theme is "system" or "dark" or "light" ? Theme : "system",
-        NormalizeAccent(Accent), LiveBackground, OptimizedCapture);
+        NormalizeAccent(Accent), LiveBackground, OptimizedCapture, SeasonalThemes, Math.Clamp(VoiceRate,-4,4),
+        VoiceModelPath is {Length:>0 and <=240} model && Path.IsPathFullyQualified(model)?model:null);
 
     internal static string NormalizeAccent(string color)
     {
@@ -64,12 +65,95 @@ internal sealed record ConsumerAppearance(string Language, string Theme, string 
 
     internal void Apply(System.Windows.Application app, ThemeManager themes)
     {
-        var mode = Theme switch { "light" => ThemeMode.Light, "dark" => ThemeMode.Dark, _ => ThemeMode.System };
-        themes.Apply(app, mode, Accent == "system" ? "#38BDF8" : Accent, Accent == "system");
         CurrentLanguage = ConsumerLocale.Normalize(Language);
         app.Resources["ConsumerLanguage"] = System.Windows.Markup.XmlLanguage.GetLanguage(Culture.IetfLanguageTag);
         foreach (var (key, ru, en) in Text)
             app.Resources[key] = Tr(ru, en);
+        ApplySeason(app, DateTime.Today, themes);
+    }
+
+    internal void ApplySeason(System.Windows.Application app, DateTime localDate, ThemeManager? themes = null)
+    {
+        var mode = Theme switch { "light" => ThemeMode.Light, "dark" => ThemeMode.Dark, _ => ThemeMode.System };
+        var season = ConsumerSeasonalPalette.Resolve(DateOnly.FromDateTime(localDate), SeasonalThemes && !SystemParameters.HighContrast);
+        // Always reset all normal resources first, including on Off, calendar
+        // rollover and accessibility changes. The saved Accent never changes.
+        themes ??= new ThemeManager(new WindowsThemeProvider(new WindowsRegistrySettingsReader()));
+        themes.Apply(app,mode,season.Active ? season.Accent : Accent=="system" ? "#38BDF8" : Accent,
+            !season.Active && Accent=="system");
+        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(season.Accent);
+        System.Windows.Media.SolidColorBrush Solid(byte alpha) => new(System.Windows.Media.Color.FromArgb(alpha,color.R,color.G,color.B));
+        var tint = new System.Windows.Media.RadialGradientBrush(
+            System.Windows.Media.Color.FromArgb(110,color.R,color.G,color.B),
+            System.Windows.Media.Color.FromArgb(0,color.R,color.G,color.B))
+            {Center=new System.Windows.Point(.8,.15),GradientOrigin=new System.Windows.Point(.8,.15)};
+        app.Resources["ConsumerSeasonalTintBrush"] = tint;
+        app.Resources["ConsumerSeasonalFillBrush"] = Solid(70);
+        app.Resources["ConsumerSeasonalEdgeBrush"] = Solid(235);
+        bool artworkLight=app.Resources["ConsumerLightWaves"] is true;
+        byte ArtChannel(byte v)=>(byte)(artworkLight?v*.53:v+(255-v)*.45);
+        app.Resources["ConsumerSeasonalArtworkEdgeBrush"]=new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromArgb(230,ArtChannel(color.R),ArtChannel(color.G),ArtChannel(color.B)));
+        app.Resources["ConsumerSeasonalArtworkFillBrush"]=Solid(artworkLight?(byte)125:(byte)110);
+        app.Resources["ConsumerSeasonalVisibility"] = season.Active ? Visibility.Visible : Visibility.Collapsed;
+        app.Resources["ConsumerSeasonalLabel"] = Tr(season.Ru,season.En);
+        app.Resources["ConsumerSeasonalGlyph"] = season.Active ? season.En.Split(' ')[0] : "";
+        foreach (var (key,kind) in new[]{("ConsumerWinterVisibility","winter"),("ConsumerHalloweenVisibility","halloween"),
+            ("ConsumerValentineVisibility","valentine"),("ConsumerEarthVisibility","earth")})
+            app.Resources[key] = season.Kind==kind ? Visibility.Visible : Visibility.Collapsed;
+
+        app.Resources["ConsumerPrimarySurfaceBrush"]=season.Active ? app.Resources["ButtonAccentBrush"] : app.Resources["PanelRaisedBackgroundBrush"];
+        app.Resources["ConsumerPrimaryInkBrush"]=season.Active ? app.Resources["AccentForegroundBrush"] : app.Resources["PrimaryTextBrush"];
+        if(!season.Active) { SetHeroGlass(app); return; }
+        // ThemeManager has already selected the effective light/dark mode and
+        // computed readable accent foregrounds. Tint the scene, not its text.
+        bool light=app.Resources["ConsumerLightWaves"] is true;
+        var start=(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(light?season.LightStart:season.DarkStart);
+        var middle=(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(light?season.LightMiddle:season.DarkMiddle);
+        var end=(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(light?season.LightEnd:season.DarkEnd);
+        var scene=new System.Windows.Media.LinearGradientBrush {StartPoint=new System.Windows.Point(0,0),EndPoint=new System.Windows.Point(1,1)};
+        scene.GradientStops.Add(new(start,0));
+        scene.GradientStops.Add(new(middle,.56));
+        scene.GradientStops.Add(new(end,1));
+        scene.Freeze();
+        app.Resources["ConsumerHomeBackdropBrush"]=scene;
+        app.Resources["ConsumerBackdropBrush"]=scene;
+        app.Resources["AppBackgroundBrush"]=new System.Windows.Media.SolidColorBrush(start);
+        // Keep the glass card opaque enough for normal text contrast. The
+        // seasonal accent remains most vivid on the primary action and edge.
+        var glass=new System.Windows.Media.LinearGradientBrush {StartPoint=new System.Windows.Point(0,0),EndPoint=new System.Windows.Point(1,1)};
+        var glassStart=light?System.Windows.Media.Color.FromArgb(245,255,255,255):System.Windows.Media.Color.FromArgb(246,start.R,start.G,start.B);
+        var glassEnd=light?System.Windows.Media.Color.FromArgb(242,245,248,249):System.Windows.Media.Color.FromArgb(250,end.R,end.G,end.B);
+        glass.GradientStops.Add(new(glassStart,0)); glass.GradientStops.Add(new(glassEnd,1)); glass.Freeze();
+        app.Resources["ConsumerGlassBrush"]=glass;
+        app.Resources["ConsumerEdgeBrush"]=Solid(light?(byte)160:(byte)205);
+        SetHeroGlass(app);
+    }
+
+    private static void SetHeroGlass(System.Windows.Application app)
+    {
+        // The hero alone gains additional transparency; dialogs retain their
+        // readable, mostly opaque surfaces. High contrast stays flat.
+        var normal=app.Resources["ConsumerGlassBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent;
+        if(SystemParameters.HighContrast)
+        {
+            app.Resources["ConsumerHeroGlassBrush"]=normal;
+            app.Resources["ConsumerHeroRimBrush"]=System.Windows.Media.Brushes.Transparent;
+            app.Resources["ConsumerHeroSheenBrush"]=System.Windows.Media.Brushes.Transparent;
+            return;
+        }
+        var glass=normal.CloneCurrentValue();glass.Opacity*=.91;glass.Freeze();
+        app.Resources["ConsumerHeroGlassBrush"]=glass;
+        bool light=app.Resources["ConsumerLightWaves"] is true;
+        System.Windows.Media.LinearGradientBrush Reflect(params (byte a,double offset)[] stops)
+        {
+            var brush=new System.Windows.Media.LinearGradientBrush
+                {StartPoint=new System.Windows.Point(.12,0),EndPoint=new System.Windows.Point(.9,1)};
+            foreach(var (a,offset) in stops) brush.GradientStops.Add(new(System.Windows.Media.Color.FromArgb(a,255,255,255),offset));
+            brush.Freeze();return brush;
+        }
+        app.Resources["ConsumerHeroRimBrush"]=Reflect((light?(byte)245:(byte)148,0),((byte)22,.42),((byte)8,.64),(light?(byte)115:(byte)84,1));
+        app.Resources["ConsumerHeroSheenBrush"]=Reflect((light?(byte)73:(byte)30,0),((byte)10,.24),((byte)0,.43),((byte)0,1));
     }
 
     internal static string Tr(string ru, string en) => ConsumerLocale.Translate(CurrentLanguage, ru, en);
@@ -96,14 +180,31 @@ internal sealed record ConsumerAppearance(string Language, string Theme, string 
         ("CCommanderStalled", "Предыдущий запуск завис. Закрой его в установленном OpsDock и повтори.", "The previous start stalled. Close it in the installed OpsDock and try again."),
         ("CSettings", "Настройки", "Settings"),
         ("CRightClick", "Правый клик в окне или по значку в трее открывает меню.", "Right-click the window or tray icon to open the menu."),
-        ("CMenuStats", "Статистика", "Statistics"),
+        ("CMenuStats", "Статистика старого адаптера", "Legacy adapter statistics"),
         ("CMinimize", "Свернуть в трей", "Minimize to tray"),
         ("CQuit", "Выход", "Quit"),
         ("CGitHubLabel", "ссылка на GitHub", "link to GitHub"),
         ("CGitHubOpenFailed", "Не удалось открыть ссылку в браузере.", "Could not open the link in your browser."),
-        ("CHero", "Покажи ассистенту нужное окно", "Share a window with your assistant"),
+        ("CHero", "Компьютер под твоим контролем", "Your computer, under your control"),
+        ("CChatGpt","Управление через ChatGPT","Control with ChatGPT"),
+        ("CLocalVoice","Локальное голосовое управление","Local voice control"),
+        ("CSemantic", "Управление без мыши", "Pointer-free control"),
+        ("CShareLegacy", "Показ экрана · старый адаптер", "Screen sharing · legacy adapter"),
         ("CShow", "Показать экран", "Share screen"),
-        ("COnly", "Только выбранный источник. Управление не включается.", "Only the selected window is shared. Control stays off."),
+        ("CChatGptHint", "Подключи ChatGPT и управляй выбранными окнами из чата.", "Connect ChatGPT and control selected windows from the chat."),
+        ("CLocalVoiceHint", "Управляй выбранными окнами локальным голосом, без ChatGPT.", "Control selected windows with local voice, without ChatGPT."),
+        ("CTip0", "Выбери окна для управления", "Choose windows to control"),
+        ("CTip1", "Стоп завершает управление", "Stop ends computer control"),
+        ("CTip2", "Мышь остаётся твоей", "Your pointer stays yours"),
+        ("CTip3", "Показ экрана можно выключить", "Screen sharing is optional"),
+        ("CTip4", "Голосовые команды — без клавиатуры", "Voice commands, no keyboard needed"),
+        ("CTip5", "Уточняй задачу по ходу сеанса", "Clarify the task during a session"),
+        ("CTip6", "Выбери ChatGPT или локальный голос", "Choose ChatGPT or local voice"),
+        ("CTip7", "Настрой оформление через меню или значок в трее", "Customize appearance from the menu or tray"),
+        ("CTip8", "Скажи: открой заметку и найди нужную строку", "Try: open a note and find a specific line"),
+        ("CTip9", "AI может увидеть экран, только если ты включишь показ", "AI sees the screen only when you share it"),
+        ("CTip10", "Выбери одно окно, чтобы остальные остались твоими", "Choose a single window to keep the others private"),
+        ("CTip11", "Можно вести задачу и двигать свою мышь одновременно", "Keep using your mouse while AI works"),
         ("CShows", "Твои показы", "Your screen shares"),
         ("CCount", "Всего", "Total"),
         ("CDuration", "Время", "Time"),

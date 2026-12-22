@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$PayloadPath,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedAppSha256,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedBridgeInventorySha256,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedSemanticMcpSha256,
     [string]$InnoCompilerPath,
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\installer'),
     [switch]$VerifyOnly
@@ -17,7 +18,7 @@ foreach ($rel in @('OpsDock.App.exe','Receiver\OpsDock.ScreenReceiver.exe','Scre
 foreach ($rel in @('Assets','ScreenBridge\dist','ScreenBridge\node_modules')) {
     if (-not (Test-Path -LiteralPath (Join-Path $payload $rel) -PathType Container)) { throw "Payload directory missing: $rel" }
 }
-$allowedRoot = @('OpsDock.App.exe','Assets','Receiver','ScreenBridge')
+$allowedRoot = @('OpsDock.App.exe','Assets','Receiver','ScreenBridge','SemanticMcp')
 $unexpected = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object Name -NotIn $allowedRoot)
 if ($unexpected.Count) { throw 'Unexpected files in the root of the payload.' }
 $unsafe = @(Get-ChildItem -LiteralPath $payload -Force -Recurse | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -match '^(\.env(\..+)?|\.desktop-commander-device)$|\.(pfx|pem|db|log|jsonl)$' })
@@ -27,6 +28,16 @@ $appSha = (Get-FileHash -LiteralPath (Join-Path $payload 'OpsDock.App.exe') -Alg
 $bridgeSha = (Get-FileHash -LiteralPath (Join-Path $payload 'ScreenBridge\bundle-inventory.json') -Algorithm SHA256).Hash
 if ($appSha -ne $ExpectedAppSha256) { throw 'App SHA-256 does not match the reviewed build.' }
 if ($bridgeSha -ne $ExpectedBridgeInventorySha256) { throw 'Bridge inventory SHA-256 does not match the reviewed build.' }
+$semanticPath = Join-Path $payload 'SemanticMcp'
+if ((Test-Path -LiteralPath $semanticPath) -or $ExpectedSemanticMcpSha256) {
+    $semanticExe = Join-Path $semanticPath 'OpsDock.SemanticMcp.exe'
+    if (!$ExpectedSemanticMcpSha256 -or !(Test-Path -LiteralPath $semanticExe -PathType Leaf)) {
+        throw 'A pointer-free payload requires a reviewed semantic MCP executable and SHA-256.'
+    }
+    if ((Get-FileHash -LiteralPath $semanticExe -Algorithm SHA256).Hash -ne $ExpectedSemanticMcpSha256) {
+        throw 'Semantic MCP SHA-256 does not match the reviewed build.'
+    }
+}
 if ($VerifyOnly) { Write-Output 'Payload layout and expected fingerprints verified.'; return }
 
 if (-not $InnoCompilerPath) {

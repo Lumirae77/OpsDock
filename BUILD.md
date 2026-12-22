@@ -39,3 +39,8 @@ ScreenBridge/node_modules/
 ```
 
 Берите ожидаемые суммы из записи проверенной сборки, а не вычисляйте их из неизвестного пакета. Проверка структуры и описи не заменяет проверку мостовых файлов и живой тест. Новый установщик получает собственный `SHA256SUMS.txt`; файл опубликованного релиза не заменяйте.
+
+## Новая независимая QA-панель (22.12.2026)
+После публикации новый CLI лежит в `SemanticMcp/OpsDock.SemanticMcp.exe`. Для установки нового комплекта через Release.ps1 указывайте также `-ExpectedSemanticMcpSha256`. Не используйте ранее опубликованный хеш для новой сборки.
+Изолированный запуск панели (без профиля, агента и трея): `OpsDock.App.exe --semantic-qa`.
+Для независимого тестового окна соберите `tests/SemanticFixture/SemanticFixture.csproj`; проверки протокола `dotnet run --project tests/SemanticProtocolChecks -- --pipes` и `dotnet run --project modules/WindowActions/SemanticMcp/Checks` на Windows.

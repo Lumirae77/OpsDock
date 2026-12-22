@@ -1,0 +1,82 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/relay.mjs": {
+      "maxDuration": 45
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/mcp",
+      "destination": "/api/relay?route=%2Fmcp"
+    },
+    {
+      "source": "/agent",
+      "destination": "/api/relay?route=%2Fagent"
+    },
+    {
+      "source": "/device/start",
+      "destination": "/api/relay?route=%2Fdevice%2Fstart"
+    },
+    {
+      "source": "/device/claim",
+      "destination": "/api/relay?route=%2Fdevice%2Fclaim"
+    },
+    {
+      "source": "/device/poll",
+      "destination": "/api/relay?route=%2Fdevice%2Fpoll"
+    },
+    {
+      "source": "/device/cancel",
+      "destination": "/api/relay?route=%2Fdevice%2Fcancel"
+    },
+    {
+      "source": "/device/arm",
+      "destination": "/api/relay?route=%2Fdevice%2Farm"
+    },
+    {
+      "source": "/device/revoke",
+      "destination": "/api/relay?route=%2Fdevice%2Frevoke"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/relay?route=%2F.well-known%2Foauth-protected-resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/mcp",
+      "destination": "/api/relay?route=%2F.well-known%2Foauth-protected-resource%2Fmcp"
+    },
+    {
+      "source": "/pair",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/pair/callback",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/oauth/consent",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self';script-src 'self';style-src 'self';connect-src 'self' https://abcdefghijklmnopqrst.supabase.co;frame-ancestors 'none';base-uri 'none';form-action 'self'"
+        }
+      ]
+    }
+  ]
+}

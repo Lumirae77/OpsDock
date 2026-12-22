@@ -1,0 +1,12 @@
+Theme-only overlay; no scope/backend/MCP changes and no deletes. App.ConsumerIntroQa only holiday portion changed, preserve V3 fixture invocation if local divergence.
+src/OpsDock.App/Services/ConsumerSeasonalPalette.cs
+src/OpsDock.App/Services/ConsumerAppearance.cs
+src/OpsDock.App/App.xaml.cs
+src/OpsDock.App/ShellWindow.ConsumerSettings.cs
+src/OpsDock.App/ShellWindow.xaml
+src/OpsDock.App/ShellWindow.xaml.cs
+src/OpsDock.App/App.ConsumerIntroQa.cs
+src/OpsDock.App/App.ConsumerPanelsQa.cs
+src/OpsDock.App/Assets/ConsumerLocalization.tsv
+tests/SeasonalChecks/Program.cs
+docs/20261222-holiday-art.md

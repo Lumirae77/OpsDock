@@ -1,0 +1,6 @@
+# OpsDock — приёмка
+- Новый MCP: initialize, tools/list, точное действие и строгая схема, неизвестный инструмент, плохой JSON, размер, тайм-аут, malformed Unicode, неверное имя pipe, Windows реальный pipe, отсутствие внешнего порта.
+- UIA: явное окно, одноразовый ref, проверка runtime identity; вопрос на действие; отказ/Stop/истёкшее разрешение; замена окна. Пароль, неподдерживаемый контрол, elevated Windows не выдаются. Действие или неопределённый исход без повтора.
+- Ручная проверка: QA/ OpsDock.SemanticFixture.exe, Target и Peer. Двигать мышь и вводить в Peer; из MCP observe → point → action increment; подтвердить локально, счётчик +1, системный курсор не забирается. Refresh → toggle, set_text, scroll; неизвестный ref не вводится. Password отсутствует. Stop → observe/action rejected. Проба смены окна; проверить 100/125/150%, два монитора.
+- Строгий режим не использует SetCursorPos, SendInput, SetFocus. Если UIA provider сам меняет фокус — отозвать. Не утверждать что Invoke выполнен без read-back.
+- Полный релиз требует существующей функциональности PASSPORT, установленной сборки, Free Web/Desktop приемки, и подписанного/проверенного комплекта. Кросс-компиляция и Linux tests не заменяют Windows.

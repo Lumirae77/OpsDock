@@ -1,0 +1,17 @@
+import {PGlite} from './pgqa/node_modules/@electric-sql/pglite/dist/index.js';
+import fs from 'node:fs/promises';import assert from 'node:assert/strict';
+const db=new PGlite();
+await db.exec("create role anon nologin;create role authenticated nologin;create role service_role nologin;create role supabase_auth_admin nologin;create schema auth;create table auth.sessions(id uuid,user_id uuid,oauth_client_id uuid,not_after timestamptz);create table auth.oauth_clients(id uuid,deleted_at timestamptz)");
+await db.exec(await fs.readFile(new URL('./proposed_queue.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('./proposed_hook.sql',import.meta.url),'utf8'));
+const m='11111111-1111-4111-8111-111111111111',n='22222222-2222-4222-8222-222222222222';
+await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[m,n]);
+await db.exec('set role supabase_auth_admin');
+const run=async id=>(await db.query('select opsdock_private.custom_access_token_hook($1::jsonb) as event',[JSON.stringify({client_id:id,claims:{aud:'authenticated',sub:'fixture'}})])).rows[0].event.claims.aud;
+assert.equal(await run(m),'https://opsdock-example.invalid/mcp');
+assert.equal(await run(n),'https://opsdock-example.invalid/enroll');
+assert.equal(await run('unknown'),'authenticated');
+await db.exec('reset role');
+assert.equal((await db.query("select has_function_privilege('authenticated','opsdock_private.custom_access_token_hook(jsonb)','EXECUTE') as allowed")).rows[0].allowed,false);
+assert.equal((await db.query("select has_function_privilege('opsdock_backend','opsdock_private.custom_access_token_hook(jsonb)','EXECUTE') as allowed")).rows[0].allowed,false);
+await db.close();console.log('5 private invoker hook checks passed');

@@ -40,6 +40,12 @@ function Invoke-OpsDockPublish {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $receiverOutput 'OpsDock.ScreenReceiver.exe') -PathType Leaf)) {
         throw "Screen receiver was not published for '$Profile'."
     }
+    $semanticProject = Join-Path $repoRoot 'modules\WindowActions\SemanticMcp\SemanticMcp.csproj'
+    $semanticOutput = Join-Path $output 'SemanticMcp'
+    & $dotnetCommand publish $semanticProject --configuration Release --runtime $Runtime --self-contained $SelfContained --output $semanticOutput -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:EnableCompressionInSingleFile=$compression" -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $semanticOutput 'OpsDock.SemanticMcp.exe') -PathType Leaf)) {
+        throw "Local MCP executable was not published for '$Profile'."
+    }
     $files = Get-ChildItem $output -File -Recurse
     $bytes = ($files | Measure-Object -Property Length -Sum).Sum
     [pscustomobject]@{ Profile=$Profile; Output=$output; FileCount=$files.Count; SizeBytes=[long]$bytes; SizeMiB=[math]::Round($bytes / 1MB, 1); SelfContained=$SelfContained }

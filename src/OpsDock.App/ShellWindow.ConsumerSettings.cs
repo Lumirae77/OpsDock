@@ -66,20 +66,25 @@ public partial class ShellWindow
         live.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,"PrimaryTextBrush");
         System.Windows.Automation.AutomationProperties.SetAutomationId(live, "ConsumerLiveBackground");
         options.Children.Add(live);
-        var captureOptimization = new System.Windows.Controls.CheckBox
+        var voiceRates=new[]{-2,0,2};
+        var voiceRate=AddChoice(options,Text("Скорость озвучки","Speech rate"),
+            [Text("Медленно","Slow"),Text("Обычно","Normal"),Text("Быстро","Fast")],
+            state.VoiceRate<0?0:state.VoiceRate>0?2:1);
+        // Model is bundled and selected automatically; no consumer path setup.
+        string? voiceModel=null;
+        var seasonal = new System.Windows.Controls.CheckBox
         {
-            Content = Text("Оптимизация захвата", "Optimize screen capture"),
-            IsEnabled = CaptureSelection.NativePacingSupported,
-            IsChecked = CaptureSelection.NativePacingSupported && state.OptimizedCapture,
-            Margin = new Thickness(0,6,0,6),
-            ToolTip = CaptureSelection.NativePacingSupported
-                ? Text("Применится при следующем запуске показа.", "Applies the next time you start sharing.")
-                : Text("Эта Windows использует совместимый режим захвата.", "This Windows uses compatibility capture.")
+            Content = Text("Праздничное оформление (авто)", "Seasonal appearance (auto)"),
+            IsChecked = state.SeasonalThemes, Margin = new Thickness(0,6,0,6)
         };
-        ToolTipService.SetShowOnDisabled(captureOptimization, true);
-        captureOptimization.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PrimaryTextBrush");
-        System.Windows.Automation.AutomationProperties.SetAutomationId(captureOptimization, "ConsumerOptimizedCapture");
-        options.Children.Add(captureOptimization);
+        seasonal.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PrimaryTextBrush");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(seasonal, "ConsumerSeasonalThemes");
+        options.Children.Add(seasonal);
+        var holidayHint = new TextBlock { Text=Text("В праздники используется собственная цветовая тема. Обычный акцент сохранится и вернётся после отключения или окончания праздника.",
+            "Holidays use their own colors. Your usual accent is saved and returns after the holiday or when disabled."),
+            TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new Thickness(0,0,0,7) };
+        holidayHint.SetResourceReference(TextBlock.ForegroundProperty,"SecondaryTextBrush");
+        options.Children.Add(holidayHint);
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = WBrushes.IndianRed };
         body.Children.Add(error);
         var done = new WButton { Content = Text("Готово", "Done"), Padding = new Thickness(12,9,12,9), FontSize = 13,
@@ -94,7 +99,7 @@ public partial class ShellWindow
             if (theme.SelectedIndex < 0 || accent.SelectedIndex < 0 || language.SelectedIndex < 0) return;
             var selected = new ConsumerAppearance(locales[language.SelectedIndex].Code,
                 themes[theme.SelectedIndex], colors[accent.SelectedIndex], live.IsChecked == true,
-                captureOptimization.IsEnabled ? captureOptimization.IsChecked == true : state.OptimizedCapture);
+                state.OptimizedCapture, seasonal.IsChecked == true,voiceRates[Math.Max(0,voiceRate.SelectedIndex)],voiceModel);
             if (!app.SaveConsumerAppearance(selected))
             {
                 error.Text = Text("Не удалось сохранить настройки.", "Settings could not be saved.");

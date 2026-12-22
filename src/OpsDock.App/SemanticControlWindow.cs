@@ -1,0 +1,1423 @@
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Brushes = System.Windows.Media.Brushes;
+using System.Windows.Threading;
+using OpsDock.App.Services;
+using W = System.Windows.Controls;
+
+namespace OpsDock.App;
+
+// Independent UIA control. Capture is optional and separately authorized.
+// Scope selection and arming happen here, never in MCP.
+internal sealed class SemanticControlWindow : Window
+{
+    private sealed class Share(SemanticScopeBackend scope,bool localVoice,bool active)
+    {
+        internal readonly SemanticScopeBackend Scope = scope;
+        internal readonly CancellationTokenSource Stop = new();
+        internal readonly bool LocalVoice=localVoice;
+        internal volatile bool Active=active;
+        internal volatile bool FrameEnabled;
+        internal long FrameEpoch;
+        internal CancellationTokenSource? FrameLease;
+        internal bool MicEnabled,SpeechEnabled=localVoice,Recording;
+        internal LocalVoiceController? Voice;
+        internal string LastReport="";
+        internal IReadOnlyList<SemanticWindowBackend.Control> Controls = [];
+        internal bool Busy;
+        internal long ObservedAt;
+    }
+
+    private readonly W.ComboBox assistantMode = new() { MinHeight=34,SelectedIndex=0 };
+    private readonly W.ComboBox scopeMode = new() { MinHeight = 34, SelectedIndex = 0 };
+    private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 148 };
+    private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 130 };
+    private readonly W.ListBox controls = new() { MinHeight = 96, MaxHeight = 180 };
+    private readonly W.ComboBox kinds = new() { MinHeight = 34 };
+    private readonly W.TextBox value = new() { MinHeight = 34, MaxLength = 1024 };
+    private readonly W.TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,8,0,8) };
+    private readonly W.TextBlock pairing = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
+    private readonly W.TextBlock selection = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
+    private readonly W.TextBlock scopeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
+    private readonly W.Button refresh, start, arm, stop, observe, execute, copy, copyConfig;
+    private readonly W.Border connectionCard;
+    private readonly Uri? webOrigin=ReadWebOrigin();
+    private PersistentDeviceBinding? webDevice;
+    private CancellationTokenSource? linkStop;
+    private W.Button? linkDevice, unlinkDevice;
+    private W.TextBlock? deviceStatus;
+    private void ReadDevice()
+    {
+        if(webOrigin is null)return;
+        try{webDevice=PersistentDeviceStore.Load(OpsDock.Infrastructure.AppPaths.DataDirectory,webOrigin);}
+        catch(Exception){webDevice=null;}
+    }
+    private void RefreshDeviceUi(bool exists)
+    {
+        if(webOrigin is null || linkDevice is null || unlinkDevice is null || deviceStatus is null)return;
+        bool linked=webDevice is { } binding&&PersistentDeviceClient.Valid(binding,webOrigin);
+        linkDevice.Content=linkStop is not null?T("Отмена","Cancel"):linked?T("Привязать заново","Relink device"):T("Привязать этот компьютер","Link this computer");
+        linkDevice.IsEnabled=!exists;
+        unlinkDevice.IsEnabled=!exists&&linkStop is null&&linked;
+        deviceStatus.Text=linked?T("Компьютер привязан","Computer linked"):T("Компьютер не привязан","Computer not linked");
+    }
+    private static Uri? ReadWebOrigin()
+    {
+        try
+        {
+            // Installer-supplied public origin only. Never read credentials,
+            // URLs from a model response, or tokens in query parameters.
+            var path=System.IO.Path.Combine(AppContext.BaseDirectory,"opsdock-relay-origin.txt");
+            var value=System.IO.File.ReadAllText(path).Trim();
+            if(value.Length>200||!Uri.TryCreate(value,UriKind.Absolute,out var origin)||origin.Scheme!="https"||
+                origin.AbsolutePath!="/"||origin.UserInfo.Length!=0||origin.Query.Length!=0||origin.Fragment.Length!=0||
+                origin.HostNameType!=UriHostNameType.Dns||origin.IsLoopback||!origin.IsDefaultPort||!origin.Host.Contains('.')||
+                origin.Host.EndsWith(".local",StringComparison.OrdinalIgnoreCase))return null;
+            return origin;
+        }
+        catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException) {return null;}
+    }
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private Share? share;
+    private readonly SemanticConnectionHost? connectionHost;
+    private readonly bool ownsConnectionHost;
+    private SemanticPointerMarker? marker;
+    private (int X,int Y)? lastMarkerPoint;
+    private SemanticSessionOverlay? overlay;
+    private bool hiddenForOverlay,fixtureQaRunning;
+    internal bool LocalMode=>assistantMode.SelectedIndex==1;
+    private IReadOnlyList<SemanticMonitor> availableMonitors = [];
+    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", _ => "window" };
+    private bool closed;
+    private bool scanningWindows;
+    private static int nativeOperation;
+    private static bool NativeBusy => Volatile.Read(ref nativeOperation) != 0;
+
+    // A provider can block after dispatch. Keep the process-wide gate held until
+    // the actual worker exits, even when the caller timed out or closes a panel.
+    private static Task<TValue> RunNative<TValue>(Func<TValue> work)
+    {
+        if (Interlocked.CompareExchange(ref nativeOperation, 1, 0) != 0)
+            return Task.FromException<TValue>(new InvalidOperationException("Native provider still busy."));
+        return Task.Run(() =>
+        {
+            try { return work(); }
+            finally { Volatile.Write(ref nativeOperation, 0); }
+        });
+    }
+
+    private static string T(string ru, string en) => ConsumerAppearance.Tr(ru, en);
+    internal SemanticControlWindow(Window owner,SemanticConnectionHost? host=null,bool localVoice=false)
+    {
+        connectionHost=host;
+        if(connectionHost is null)
+        {try {connectionHost=new SemanticConnectionHost(Dispatcher);ownsConnectionHost=true;}catch(Exception){}}
+        Owner = owner;
+        Title = T("OpsDock · Управление компьютером", "OpsDock · Computer control");
+        Width=700; MaxHeight=Math.Min(820,SystemParameters.WorkArea.Height*.90); SizeToContent=SizeToContent.Height;
+        MinWidth = 540; MinHeight = 470;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+        var body = new W.StackPanel { Margin = new(20) };
+        body.Children.Add(ConsumerDialogs.Header(T("Управление компьютером", "Computer control"),
+            T("ИИ управляет выбранными окнами. Показ экрана доступен отдельно в ChatGPT.", "AI controls your selection. Screen sharing is optional in ChatGPT."), "\uE7F4"));
+        var scopeCard = new W.StackPanel();
+        scopeCard.Children.Add(Heading(T("Какими окнами можно управлять?", "Which windows can AI control?")));
+        assistantMode.ItemsSource=new[]{T("ChatGPT","ChatGPT"),T("Локальный OpsDock · голос","Local OpsDock · voice")};
+        assistantMode.SelectedIndex=localVoice?1:0;
+        AutomationProperties.SetAutomationId(assistantMode,"SemanticAssistantMode");
+        assistantMode.Margin=new(0,0,0,6); scopeCard.Children.Add(assistantMode);
+        scopeMode.ItemsSource = new[] { T("Одно окно","One window"), T("Несколько окон","Multiple windows"), T("Монитор","Monitor"), T("Весь рабочий стол","Entire desktop") };
+        scopeMode.SelectedIndex=0;
+        AutomationProperties.SetAutomationId(scopeMode,"SemanticScopeMode");
+        scopeCard.Children.Add(scopeMode);
+        AutomationProperties.SetAutomationId(windows,"SemanticWindows");
+        AutomationProperties.SetAutomationId(monitors,"SemanticMonitors");
+        foreach(var list in new[]{windows,monitors,controls}) ThemeList(list); windows.DisplayMemberPath="Title"; monitors.DisplayMemberPath="Id";
+        scopeCard.Children.Add(windows);
+        scopeCard.Children.Add(monitors);
+        scopeCard.Children.Add(scopeHint);
+        scopeCard.Children.Add(selection);
+        scopeCard.Children.Add(status);
+        refresh = Button(T("Обновить список", "Refresh sources"), "SemanticRefresh", async () => await RefreshWindowsAsync());
+        start = Button(T("Начать сеанс", "Start session"), "SemanticStart", () => { Start(); return Task.CompletedTask; });
+        arm=Button(T("Подготовить запуск из ChatGPT","Prepare start from ChatGPT"),"SemanticArm",()=>{Start(remoteArm:true);return Task.CompletedTask;});
+        stop = Button(T("Стоп", "Stop"), "SemanticStop", () => { Revoke(T("Доступ отозван.", "Access revoked.")); return Task.CompletedTask; });
+        start.ClearValue(StyleProperty);
+        refresh.ToolTip=T("Обновить список доступных окон и мониторов; доступ не включается.","Refresh available windows and monitors; no control is granted.");
+        start.ToolTip=T("Начать управление выбранными окнами или мониторами сейчас.","Start control of selected windows or monitors now.");
+        arm.ToolTip=T("Подготовить выбранные окна. ChatGPT сможет запустить этот сеанс командой; сам доступ ещё выключен.","Prepare selected windows. ChatGPT can start this session by calling the tool; control remains off until then.");
+        stop.ToolTip=T("Остановить управление и показ экрана; новые команды не выполняются.","Stop control and screen sharing; further commands are rejected.");
+        stop.SetResourceReference(W.Control.BackgroundProperty,"DangerBackgroundBrush");
+        stop.SetResourceReference(W.Control.ForegroundProperty,"DangerBrush");
+        stop.SetResourceReference(W.Control.BorderBrushProperty,"DangerBrush");
+        scopeCard.Children.Add(Row(refresh,start,arm,stop));
+        var connection = new W.StackPanel();
+        connection.Children.Add(Heading(T("Подключить ChatGPT", "Connect ChatGPT")));
+        var setupHint=new W.TextBlock{Text=webOrigin is null?
+            T("Веб-сервис пока не настроен. Эта тестовая сборка не подключается к обычному чату в браузере.",
+            "The web service is not configured. This test build cannot connect to ordinary web chat."):
+            T("Один раз добавь OpsDock в плагины ChatGPT. Затем выбери, чем управлять, и нажми запуск.",
+            "Add OpsDock to ChatGPT plugins once. Then select what to control and start."),
+            TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,8)};
+        setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(setupHint);
+        if(webOrigin is { } origin)
+        {
+            var add=Button(T("Скопировать адрес для ChatGPT","Copy ChatGPT address"),"SemanticCopyWebAddress",()=>
+            {
+                System.Windows.Clipboard.SetText(new Uri(origin,"/mcp").AbsoluteUri);
+                pairing.Text=T("ChatGPT → Плагины → Добавить пользовательский MCP → вставь адрес и войди.",
+                    "ChatGPT → Plugins → Add custom MCP server → paste the address and sign in.");
+                return Task.CompletedTask;
+            });
+            ReadDevice();
+            deviceStatus=new W.TextBlock{FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,5,0,2)};
+            deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(deviceStatus);
+            linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>LinkWebDeviceAsync(origin));
+            unlinkDevice=Button(T("Отвязать","Unlink"),"SemanticUnlinkDevice",()=>UnlinkWebDeviceAsync(origin));
+            linkDevice.ClearValue(StyleProperty);
+            connection.Children.Add(Row(linkDevice,unlinkDevice));
+            connection.Children.Add(add);
+        }
+        connection.Children.Add(pairing);
+        copy = Button(T("Скопировать команду Codex", "Copy Codex command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
+        copyConfig=Button(T("Скопировать данные для ChatGPT Desktop","Copy ChatGPT Desktop setup"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
+        copy.ToolTip=T("Команда для Codex: один раз подключает OpsDock в локальном клиенте. Не нужна в обычном ChatGPT.","One-time Codex command for connecting OpsDock locally. Not needed in ordinary ChatGPT.");
+        copyConfig.ToolTip=T("Копирует JSON для локального MCP-плагина ChatGPT Desktop. Нужен только поддерживаемый локальный исполнитель; не для сайта.","Copies JSON for a desktop MCP plugin. Requires supported local execution; not for the website.");
+        var advanced=new W.StackPanel{Margin=new(4,4,0,0)};
+        advanced.Children.Add(new W.TextBlock{Text=T("Только для установленного клиента с локальным исполнителем. В обычном браузере не работает.","Only for a desktop client with local execution. Not for ordinary web chat."),TextWrapping=TextWrapping.Wrap,FontSize=12});
+        advanced.Children.Add(copyConfig);advanced.Children.Add(copy);
+        var localTools=new W.Expander{Header=T("Дополнительное локальное подключение","Advanced local connection"),Content=advanced,IsExpanded=false};
+        localTools.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush"); foreach(var text in advanced.Children.OfType<W.TextBlock>())text.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush"); localTools.ToolTip=T("Не нужно для сайта ChatGPT. Только локальные клиенты и Codex.","Not needed for ChatGPT web; local clients and Codex only.");
+        localTools.Margin=new(0,8,0,0);
+        localTools.Expanded+=(_,_)=>{
+            if(SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast&&ConsumerAppearance.Read().LiveBackground)
+                advanced.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(180)));
+        };
+        var advancedCard=new W.Border{CornerRadius=new(11),BorderThickness=new(1),Padding=new(9,6,9,7),Margin=new(0,5,0,0),Child=localTools};
+        advancedCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
+        advancedCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
+        connection.Children.Add(advancedCard);
+        connectionCard=Card(connection);body.Children.Add(connectionCard);
+        body.Children.Add(Card(scopeCard));
+        var actions = new W.StackPanel();
+        actions.Children.Add(Heading(T("3. Элементы и действия", "3. Controls and actions")));
+        observe = Button(T("Обновить элементы", "Refresh controls"), "SemanticObserve", async () => { await RouteAsync(new("observe"), CancellationToken.None); });
+        actions.Children.Add(observe);
+        AutomationProperties.SetAutomationId(controls, "SemanticControls");
+        actions.Children.Add(controls);
+        AutomationProperties.SetAutomationId(kinds, "SemanticActionKind");
+        actions.Children.Add(kinds);
+        AutomationProperties.SetAutomationId(value, "SemanticText");
+        value.Visibility = Visibility.Collapsed;
+        actions.Children.Add(value);
+        execute = Button(T("Выполнить выбранное действие", "Perform selected action"), "SemanticExecute", ExecuteLocalAsync);
+        actions.Children.Add(execute);
+        #if OPSDOCK_CONSUMER_VALIDATION
+        var actionCard=Card(actions);actionCard.Visibility=Visibility.Collapsed;body.Children.Add(actionCard);
+        // Visible only when the explicit synthetic QA entry selects it.
+        actions.Visibility=Visibility.Collapsed;
+#else
+        actions.Visibility=Visibility.Collapsed;
+#endif
+        var inset = new W.Grid();
+        var reflection = new W.Border { IsHitTestVisible=false };
+        inset.Children.Add(reflection);
+        inset.Children.Add(new W.ScrollViewer { Content=body, VerticalScrollBarVisibility=W.ScrollBarVisibility.Auto });
+        var surface=new W.Border {Child=inset};
+        var background=new W.Grid {ClipToBounds=true};
+        background.Children.Add(surface);
+        Content=background;
+        ConsumerDialogs.ApplySurface(this,background,surface,reflection);
+
+        assistantMode.SelectionChanged+=(_,_)=>{if(share is not null)Revoke(T("Режим изменён.","Mode changed."));ApplyMode();UpdateButtons();};
+        scopeMode.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Область изменена.","Scope changed.")); ApplyMode(); UpdateButtons(); };
+        windows.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Окна изменены.","Windows changed.")); UpdateSelection(); UpdateButtons(); };
+        monitors.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Монитор изменён.","Monitor changed.")); UpdateSelection(); UpdateButtons(); };
+        controls.SelectionChanged += (_, _) =>
+        {
+            kinds.ItemsSource = (controls.SelectedItem as SemanticWindowBackend.Control)?.Actions;
+            kinds.SelectedIndex = kinds.Items.Count > 0 ? 0 : -1;
+            UpdateButtons();
+        };
+        kinds.SelectionChanged += (_, _) => { value.Visibility = kinds.SelectedItem is "set_text" ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && !hiddenForOverlay) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible && share is not null && !hiddenForOverlay) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
+        Closed += (_, _) =>
+        {
+            closed = true; timer.Stop();linkStop?.Cancel();
+            Revoke(T("Доступ закрыт.", "Access closed."));
+            connectionHost?.Detach(this);
+            if(ownsConnectionHost&&connectionHost is { } current) _=current.DisposeAsync();
+        };
+        timer.Tick += (_, _) =>
+        {
+            if (share is { } s && (!s.Scope.IsCurrent() || s.Stop.IsCancellationRequested))
+                Revoke(T("Целевое окно недоступно. Доступ отозван.", "Target unavailable. Access revoked."));
+            else UpdateButtons();
+        };
+        timer.Start();
+        Loaded += async (_, _) => await RefreshWindowsAsync();
+        status.Text = T("Доступ выключен.", "Access is off.");
+        if(connectionHost is null&&!LocalMode)pairing.Text=T("Локальная связь недоступна. Закрой панель и повтори запуск или используй локальный режим.","Local connection unavailable. Close the panel and retry, or use local mode.");
+        else if(!LocalMode)pairing.Text=T("Управление начинается только после выбора окон и запуска.","Control starts only after you select windows and start.");
+        connectionHost?.Attach(this);
+        ApplyMode();
+        UpdateButtons();
+    }
+
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal async Task<string> VerifyFixtureForQaAsync(string exe,string resultPath)
+    {
+        if(!System.IO.Path.IsPathFullyQualified(exe)||!System.IO.File.Exists(exe))
+            throw new InvalidOperationException("Synthetic fixture executable missing.");
+        System.IO.File.Delete(resultPath);
+        var info=new ProcessStartInfo(exe) {UseShellExecute=false};
+        info.Environment["OPSDOCK_QA_RESULT_FILE"]=resultPath;
+        using var fixture=Process.Start(info)??throw new InvalidOperationException("Fixture did not start.");
+        fixtureQaRunning=true;
+        try
+        {
+            SemanticWindowBackend.Target? target=null;
+            for(int attempt=0;attempt<30 && target is null;attempt++)
+            {
+                await Task.Delay(200);
+                if(scanningWindows) continue;
+                await RefreshWindowsAsync();
+                target=windows.Items.OfType<SemanticWindowBackend.Target>().SingleOrDefault(t=>
+                    t.Identity.Pid==fixture.Id&&t.Title=="OpsDock QA — Target");
+            }
+            if(target is null) throw new InvalidOperationException("Synthetic target not found.");
+            scopeMode.SelectedIndex=0;
+            windows.SelectedItem=target;
+            UpdateButtons();
+            if(StatusOf(await SendWireAsync(new("status")))!="idle"||IsOk(await SendWireAsync(new("start"))))
+                throw new InvalidOperationException("Idle persistent connection granted a remote start.");
+            Start(remoteArm:true);
+            if(share is not { Active:false } active||overlay is not {Topmost:true,IsVisible:true})
+                throw new InvalidOperationException("Remote arm/overlay did not start in the armed state.");
+            foreach(var denied in new[]{new SemanticRequest("observe"),new SemanticRequest("frame"),new SemanticRequest("report",null,"message","synthetic")})
+                if(IsOk(await SendWireAsync(denied)))
+                    throw new InvalidOperationException("Operation permitted before remote start: "+denied.Op);
+            if(!IsOk(await SendWireAsync(new("start")))||!active.Active)
+                throw new InvalidOperationException("Pre-armed remote start did not work through the pipe.");
+            if(IsOk(await SendWireAsync(new("frame"))))
+                throw new InvalidOperationException("Frame was enabled by default.");
+            var reportReply=await SendWireAsync(new("report",null,"action","Synthetic report"));
+            if(!IsOk(reportReply)||reportReply.TryGetProperty("text",out _))
+                throw new InvalidOperationException("Active ChatGPT message was rejected or echoed private text.");
+            await VerifyCursorForQaAsync();
+            SetFrameEnabled(active,true);
+            string single=await ProbeFrameAsync(1);
+            SetFrameEnabled(active,false);
+            if(IsOk(await SendWireAsync(new("frame"))))
+                throw new InvalidOperationException("Frame survives explicit sharing Off.");
+            // Capture and UIA are separate capabilities; a WGC failure is reported
+            // independently and must not hide the action/Stop regression checks.
+            await RouteAsync(new("observe"),CancellationToken.None);
+            var button=active.Controls.SingleOrDefault(c=>c.Name.EndsWith(" · Increment counter",StringComparison.Ordinal)
+                &&c.Actions.Contains("invoke"));
+            if(button is null) throw new InvalidOperationException("Synthetic increment control missing.");
+            if(active.Controls.Any(c=>c.Name.Contains("Test password",StringComparison.Ordinal)))
+                throw new InvalidOperationException("Password control exposed.");
+            var reply=await RouteAsync(new("action",button.Ref,"invoke"),CancellationToken.None);
+            bool ok=IsOk(reply);
+            string replyStatus=StatusOf(reply);
+            string count="<missing>";
+            for(int i=0;i<30;i++)
+            {
+                try
+                {
+                    if(System.IO.File.Exists(resultPath))
+                    {
+                        count=System.IO.File.ReadAllText(resultPath).Trim();
+                        // File creation can precede its completed write. Wait for
+                        // meaningful content, but never hide a count >= 2.
+                        if(count.Length!=0) break;
+                    }
+                }
+                catch(System.IO.IOException) {count="<read pending>";}
+                await Task.Delay(100);
+            }
+            if(!ok||count!="1")
+                throw new InvalidOperationException($"Synthetic invoke failed: ok={ok}; status={replyStatus}; count={count}; single PNG={single}; multi PNG=NOT RUN after action failure.");
+            if(!IsOk(await SendWireAsync(new("stop"))))
+                throw new InvalidOperationException($"Stop did not report success; invoke status={replyStatus}; count={count}; single PNG={single}; multi PNG=NOT RUN.");
+            if(StatusOf(await SendWireAsync(new("status")))!="idle")throw new InvalidOperationException("Persistent MCP did not return idle after Stop.");
+            foreach(var op in new[]{new SemanticRequest("observe"),new SemanticRequest("action",button.Ref,"invoke"),new SemanticRequest("frame")})
+                if(IsOk(await SendWireAsync(op)))
+                    throw new InvalidOperationException("Access survived Stop: "+op.Op);
+            if(System.IO.File.ReadAllText(resultPath)!="1")
+                throw new InvalidOperationException("Synthetic count changed after Stop.");
+            string multi="NOT RUN: synthetic peer missing";
+            var peer=windows.Items.OfType<SemanticWindowBackend.Target>().SingleOrDefault(t=>
+                t.Identity.Pid==fixture.Id&&t.Title=="OpsDock QA — Peer");
+            if(peer is not null)
+            {
+                scopeMode.SelectedIndex=1;
+                windows.SelectedItems.Clear();
+                windows.SelectedItems.Add(target);
+                windows.SelectedItems.Add(peer);
+                UpdateButtons();
+                Start();
+                if(share is not { } multiShare) throw new InvalidOperationException("Multi fixture session did not start.");
+                SetFrameEnabled(multiShare,true);
+                multi=await ProbeFrameAsync(2);
+                if(!IsOk(await RouteAsync(new("stop"),CancellationToken.None)))
+                    throw new InvalidOperationException($"Multi fixture Stop failed; invoke status={replyStatus}; count={count}; single PNG={single}; multi PNG={multi}.");
+            }
+            assistantMode.SelectedIndex=1;scopeMode.SelectedIndex=0;
+            windows.SelectedItem=target;UpdateButtons();Start();
+            if(share is not {LocalVoice:true,Active:true,MicEnabled:false} || HasRemoteShare ||
+                IsOk(await RouteAsync(new("frame"),CancellationToken.None)) ||
+                IsOk(await SendWireAsync(new("start"))))
+                throw new InvalidOperationException("Local voice scope leaked MCP/frame or activated microphone.");
+            if(!IsOk(await RouteAsync(new("stop"),CancellationToken.None)))throw new InvalidOperationException("Local session Stop failed.");
+            assistantMode.SelectedIndex=0;
+            windows.SelectedItem=target;UpdateButtons();Start(remoteArm:true);
+            if(share is not {Active:false,LocalVoice:false} webShare || connectionHost is null)
+                throw new InvalidOperationException("Web synthetic share not armed.");
+            using(var handler=new WebFixtureHttp())
+            using(var http=new System.Net.Http.HttpClient(handler))
+            {
+                await connectionHost.RunWebPairingForQaAsync(new Uri("https://127.0.0.1/agent"),handler.Agent,handler.Lease,webShare.Stop.Token,http)
+                    .WaitAsync(TimeSpan.FromSeconds(15));
+                if(!handler.Passed||share is not null||HasRemoteShare||StatusOf(await SendWireAsync(new("status")))!="idle")
+                    throw new InvalidOperationException("Web fixture route or Stop did not pass.");
+                for(int i=0;i<30 && System.IO.File.ReadAllText(resultPath)!="2";i++) await Task.Delay(100);
+                if(System.IO.File.ReadAllText(resultPath)!="2"||IsOk(await SendWireAsync(new("observe"))))
+                    throw new InvalidOperationException("Web synthetic count/Stop mismatch.");
+            }
+            return "PASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
+                "\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
+            async Task<System.Text.Json.JsonElement> SendWireAsync(SemanticRequest req)
+            {
+                string name=connectionHost?.PipeName??throw new InvalidOperationException("QA session has no MCP connection.");
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+                await using var pipe=new System.IO.Pipes.NamedPipeClientStream(".",name,System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous);
+                await pipe.ConnectAsync(timeout.Token);
+                var fields=new Dictionary<string,string>{{"op",req.Op}};
+                if(req.Ref is { } reference)fields["ref"]=reference;
+                if(req.Kind is { } kind)fields["kind"]=kind;
+                if(req.Text is { } text)fields["text"]=text;
+                var message=System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(fields)+"\n");
+                await pipe.WriteAsync(message,timeout.Token);
+                var line=await SemanticPipeEndpoint.ReadLineAsync(pipe,SemanticPipeEndpoint.MaximumResponse,timeout.Token);
+                using var document=System.Text.Json.JsonDocument.Parse(line??throw new InvalidOperationException("QA pipe returned no response."));
+                return document.RootElement.Clone();
+            }
+            async Task<string> ProbeFrameAsync(int expected)
+            {
+                try
+                {
+                    var response=System.Text.Json.JsonSerializer.SerializeToElement(await RouteAsync(new("frame"),CancellationToken.None));
+                    if(!response.TryGetProperty("ok",out var success)||!success.GetBoolean())
+                        return "FAIL "+(response.TryGetProperty("status",out var error)?error.GetString():"frame_unavailable");
+                    if(!response.TryGetProperty("frames",out var frames)||frames.GetArrayLength()!=expected)
+                        return "FAIL wrong frame count";
+                    var names=new HashSet<string>();
+                    foreach(var frame in frames.EnumerateArray())
+                    {
+                        if(frame.GetProperty("scope").GetString()!="window" ||
+                           frame.GetProperty("mimeType").GetString()!="image/png" ||
+                           !names.Add(frame.GetProperty("label").GetString()??"") ||
+                           frame.GetProperty("sourceWidth").GetInt32() is <100 or >2000 ||
+                           frame.GetProperty("sourceHeight").GetInt32() is <100 or >2000)
+                            return "FAIL invalid scoped frame metadata";
+                        byte[] png=Convert.FromBase64String(frame.GetProperty("data").GetString()??"");
+                        if(png.Length<24 || !png.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}) ||
+                           System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16,4))!=frame.GetProperty("width").GetInt32() ||
+                           System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20,4))!=frame.GetProperty("height").GetInt32())
+                            return "FAIL invalid PNG bytes/dimensions";
+                    }
+                    return "PASS "+expected+" distinct scoped PNG frame(s)";
+                }
+                catch(Exception ex) { return "FAIL "+ex.GetType().Name; }
+            }
+        }
+        finally
+        {
+            Revoke("QA finished.");
+            fixtureQaRunning=false;
+            if(!fixture.HasExited)
+            {
+                fixture.CloseMainWindow();
+                if(!fixture.WaitForExit(1000)) fixture.Kill();
+            }
+        }
+        static bool IsOk(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
+            .TryGetProperty("ok",out var ok)&&ok.ValueKind==System.Text.Json.JsonValueKind.True;
+        static string StatusOf(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
+            .TryGetProperty("status",out var value)?value.GetString()??"<null>":"<missing>";
+    }
+
+    private async Task VerifyCursorForQaAsync()
+    {
+        var anchor=PointToScreen(new System.Windows.Point(25,25));
+        int x=(int)Math.Round(anchor.X),y=(int)Math.Round(anchor.Y);
+        var pointer=new SemanticPointerMarker(x,y);
+        try
+        {
+            pointer.Show();
+            await Task.Delay(30);
+            if(!pointer.Topmost||pointer.ShowActivated||pointer.IsHitTestVisible)
+                throw new InvalidOperationException("Virtual pointer can activate or intercept input.");
+            pointer.MoveTo(x+40,y+30,false);
+            if(pointer.IsGlidingForQa||pointer.TipForQa!=(x+40,y+30))
+                throw new InvalidOperationException("Reduced-motion pointer did not move immediately.");
+            bool motion=SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast;
+            pointer.MoveTo(x+80,y+50,true);
+            if(pointer.IsGlidingForQa!=motion)
+                throw new InvalidOperationException("Pointer easing did not obey system motion policy.");
+            await Task.Delay(300);
+            if(pointer.IsGlidingForQa||pointer.TipForQa!=(x+80,y+50))
+                throw new InvalidOperationException("Pointer did not reach its physical endpoint.");
+        }
+        finally {pointer.Close();}
+    }
+
+    // No listener or real endpoint: actual native host gets synthetic HTTPS
+    // response messages from this handler, and dispatches only to QA fixture.
+    private sealed class WebFixtureHttp : System.Net.Http.HttpMessageHandler
+    {
+        internal readonly string Agent=new('a',64),Lease=new('b',64);
+        private readonly string[] ops=["start","observe","action","stop"];
+        private int issued,completed;
+        private string? reference;private bool revoked;
+        internal bool Passed=>issued==4&&completed==4&&revoked;
+        protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage req,CancellationToken ct)
+        {
+            if(req.RequestUri!=new Uri("https://127.0.0.1/agent") || req.Headers.Authorization?.Parameter!=Agent)
+                throw new InvalidOperationException("Web fixture auth mismatch.");
+            using var doc=System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+            var body=doc.RootElement;
+            if(body.GetProperty("lease").GetString()!=Lease)throw new InvalidOperationException("Wrong lease.");
+            object response;
+            switch(body.GetProperty("op").GetString())
+            {
+                case "poll":
+                    if(issued!=completed||issued>=ops.Length) response=new{job=(object?)null};
+                    else
+                    {
+                        var op=ops[issued];
+                        var fields=new Dictionary<string,string>{{"op",op}};
+                        if(op=="action"){fields["ref"]=reference??throw new InvalidOperationException("Missing observed fixture ref.");fields["kind"]="invoke";}
+                        response=new{job=new{id=(++issued).ToString("x64"),lease=Lease,state="taken",request=fields}};
+                    }
+                    break;
+                case "complete":
+                    var result=body.GetProperty("response");
+                    if(!result.GetProperty("ok").GetBoolean()||body.GetProperty("id").GetString()!=issued.ToString("x64")||issued!=completed+1)
+                        throw new InvalidOperationException("Web fixture completion failed.");
+                    if(ops[completed]=="observe")
+                    {
+                        var c=result.GetProperty("controls").EnumerateArray().Single(x=>x.GetProperty("name").GetString()!.EndsWith(" · Increment counter",StringComparison.Ordinal));
+                        reference=c.GetProperty("ref").GetString();
+                    }
+                    completed++;response=new{ok=true};break;
+                case "revoke":
+                    revoked=true;response=new{ok=true};break;
+                default:throw new InvalidOperationException("Unknown Web fixture operation.");
+            }
+            return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {RequestMessage=req,Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(response),System.Text.Encoding.UTF8,"application/json")};
+        }
+    }
+
+    internal void VerifyScopeUiForQa()
+    {
+        SemanticSessionOverlay.VerifyCompactUiForQa();
+        SemanticPointerMarker.VerifyArtworkForQa();
+        if(scopeMode.Items.Count!=4 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
+            throw new InvalidOperationException("Scope panel is incomplete or opened with an implicit grant.");
+        assistantMode.SelectedIndex=1;
+        if(arm.Visibility!=Visibility.Collapsed || copy.Visibility!=Visibility.Collapsed || copyConfig.Visibility!=Visibility.Collapsed || connectionCard.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Local mode offers an MCP arm/copy.");
+        assistantMode.SelectedIndex=0;
+        scopeMode.SelectedIndex=1;
+        if(windows.SelectionMode!=W.SelectionMode.Multiple || windows.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Multiple-window mode is not available.");
+        scopeMode.SelectedIndex=2;
+        if(monitors.Visibility!=Visibility.Visible || windows.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Monitor mode is not available.");
+        scopeMode.SelectedIndex=3;
+        if(monitors.Visibility!=Visibility.Collapsed || windows.Visibility!=Visibility.Collapsed || Mode!="desktop")
+            throw new InvalidOperationException("Desktop mode is not available.");
+        scopeMode.SelectedIndex=0;
+        if(windows.SelectionMode!=W.SelectionMode.Single || Mode!="window")
+            throw new InvalidOperationException("Single window mode is not available.");
+        if(share is not null || stop.IsEnabled)
+            throw new InvalidOperationException("Scope did not begin stopped.");
+    }
+#endif
+
+    private W.Button Button(string text, string id, Func<Task> click)
+    {
+        var b = new W.Button { Content = text, Margin = new(0,5,7,5), Padding = new(10,6,10,6), MinHeight = 32 };
+        b.SetResourceReference(StyleProperty, "QuietButtonStyle");
+        AutomationProperties.SetAutomationId(b, id);
+        b.ToolTip=id switch
+        {
+            "SemanticLinkDevice"=>T("Один раз привяжи этот компьютер к аккаунту в браузере. Само управление не запускается.","Link this computer to your account once in the browser. Control does not start."),
+            "SemanticUnlinkDevice"=>T("Отвязать компьютер от аккаунта и отозвать его подключение.","Unlink this computer and revoke its connection."),
+            "SemanticCopyWebAddress"=>T("Скопировать адрес плагина. В ChatGPT выбери добавление пользовательского MCP и вставь его.","Copy the plugin address. Add a custom MCP in ChatGPT and paste it."),
+            _=>text
+        };
+        W.ToolTipService.SetShowOnDisabled(b,true);
+        b.Click += async (_, _) => { try { await click(); } catch (Exception) { status.Text = T("Операция недоступна.", "Operation unavailable."); } };
+        return b;
+    }
+
+    private static W.WrapPanel Row(params W.Button[] buttons)
+    {
+        var row = new W.WrapPanel();
+        foreach (var b in buttons) row.Children.Add(b);
+        return row;
+    }
+
+    private static W.TextBlock Heading(string text) => new() { Text=text, FontSize=16, FontWeight=FontWeights.SemiBold, Margin=new(0,0,0,8) };
+    private static W.Border Card(W.StackPanel inner)
+    {
+        var backing=new W.Grid();
+        var sheen=new W.Border{CornerRadius=new(15),IsHitTestVisible=false};
+        sheen.SetResourceReference(W.Border.BackgroundProperty,"ConsumerHeroSheenBrush");
+        backing.Children.Add(sheen);
+        backing.Children.Add(new W.Border{Child=inner,Padding=new(14)});
+        var rim=new W.Border{CornerRadius=new(15),Margin=new(1),BorderThickness=new(1),IsHitTestVisible=false};
+        rim.SetResourceReference(W.Border.BorderBrushProperty,"ConsumerHeroRimBrush");backing.Children.Add(rim);
+        var card=new W.Border { Child=backing, CornerRadius=new(16), BorderThickness=new(1), Margin=new(0,0,0,12) };
+        card.SetResourceReference(W.Border.BackgroundProperty,"ConsumerGlassBrush");
+        card.SetResourceReference(W.Border.BorderBrushProperty,"ConsumerEdgeBrush");
+        return card;
+    }
+    private static void ThemeList(W.ListBox list)
+    {
+        list.Margin=new(0,7,0,4); list.BorderThickness=new(1);
+        list.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
+        list.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+        list.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
+        var style=new Style(typeof(W.ListBoxItem));
+        style.Setters.Add(new Setter(W.Control.ForegroundProperty,new DynamicResourceExtension("PrimaryTextBrush")));
+        style.Setters.Add(new Setter(W.Control.PaddingProperty,new Thickness(8,6,8,6)));
+        var selected=new Trigger {Property=W.ListBoxItem.IsSelectedProperty,Value=true};
+        selected.Setters.Add(new Setter(W.Control.BackgroundProperty,new DynamicResourceExtension("SelectionBrush")));
+        selected.Setters.Add(new Setter(W.Control.ForegroundProperty,new DynamicResourceExtension("PrimaryTextBrush")));
+        style.Triggers.Add(selected);
+        list.ItemContainerStyle=style;
+    }
+    private void ApplyMode()
+    {
+        bool onWindows=Mode is "window" or "windows";
+        windows.SelectionMode=Mode=="windows"?W.SelectionMode.Multiple:W.SelectionMode.Single;
+        windows.Visibility=onWindows?Visibility.Visible:Visibility.Collapsed;
+        monitors.Visibility=Mode=="monitor"?Visibility.Visible:Visibility.Collapsed;
+        scopeHint.Text=Mode switch
+        {
+            "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
+            "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
+            "desktop"=>T("Доступ ко всем подключённым мониторам. При отдельном показе кадры содержат всё видимое.","Access to all connected monitors. Separately enabled frames contain all visible content."),
+            _=>T("Доступ только к выбранному окну. Поддерживаемые действия выполняются без отдельного подтверждения.","Only the selected window; supported actions need no separate confirmation.")
+        };
+        if(LocalMode)
+        {
+            scopeHint.Text=Mode switch
+            {
+                "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ.","Select two or more windows; new windows are not granted access."),
+                "monitor"=>T("Управление только на выбранном мониторе; экран не передаётся.","Control only on the chosen monitor; no screen transfer."),
+                "desktop"=>T("Управление на выбранном рабочем столе; экран не передаётся.","Control on the desktop; no screen transfer."),
+                _=>T("Управление только в выбранном окне.","Control only in the selected window.")
+            };
+        }
+        start.Content=LocalMode?T("Начать локально","Start local"):T("Начать сейчас","Start now");
+        UpdateSelection();
+    }
+    private void UpdateSelection()
+    {
+        selection.Text=Mode switch
+        {
+            "monitor"=>monitors.SelectedItem is SemanticMonitor monitor ? T("Выбран монитор: ","Selected monitor: ")+monitor.Id+" · "+monitor.Bounds.Width+"×"+monitor.Bounds.Height : T("Монитор не выбран","No monitor selected"),
+            "desktop"=>T("Мониторов: ","Monitors: ")+availableMonitors.Count,
+            _=>T("Выбрано окон: ","Selected windows: ")+windows.SelectedItems.Count
+        };
+    }
+    private void UpdateButtons()
+    {
+        bool exists=share is { Stop.IsCancellationRequested:false };
+        bool active=exists&&share!.Active;
+        bool ready=active && share is { Busy:false } && !NativeBusy;
+        refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=!exists&&!scanningWindows;
+        bool selected=Mode switch { "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
+            "desktop"=>availableMonitors.Count>0, _=>windows.SelectedItems.Count==1 };
+        bool webReady=webOrigin is null||fixtureQaRunning||
+            webDevice is { } linked&&PersistentDeviceClient.Valid(linked,webOrigin);
+        start.IsEnabled=!exists&&!scanningWindows&&!NativeBusy&&selected&&linkStop is null&&
+            (LocalMode||connectionHost is not null&&webReady);
+        RefreshDeviceUi(exists);
+        arm.IsEnabled=start.IsEnabled&&!LocalMode&&connectionHost is not null;
+        arm.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
+        stop.IsEnabled=exists;
+        copy.IsEnabled=copyConfig.IsEnabled=connectionHost is not null&&!LocalMode;
+        copy.Visibility=copyConfig.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
+        connectionCard.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
+        observe.IsEnabled=ready;
+        execute.IsEnabled=ready&&controls.SelectedItem is SemanticWindowBackend.Control&&kinds.SelectedItem is string;
+        UpdateOverlay();
+    }
+
+    private async Task RefreshWindowsAsync()
+    {
+        if (closed || share is not null || scanningWindows) return;
+        scanningWindows = true; UpdateButtons();
+        try
+        {
+            var sources = await Task.Run(() => (Windows:SemanticWindowBackend.ListWindows(), Monitors:SemanticScopeBackend.ListMonitors())).WaitAsync(TimeSpan.FromSeconds(4));
+            var list=sources.Windows;
+            if (closed || share is not null) return;
+            windows.ItemsSource = list;
+            windows.SelectedIndex = -1;
+            availableMonitors=sources.Monitors; monitors.ItemsSource=availableMonitors; monitors.SelectedIndex=-1;
+            UpdateSelection();
+            status.Text = list.Count == 0 ? T("Подходящие окна не найдены.", "No supported windows found.") : T("Выбери окна или монитор.", "Choose windows or a monitor.");
+        }
+        catch (TimeoutException) { status.Text = T("Поиск окон занял слишком много времени.", "Window search timed out."); }
+        finally { scanningWindows = false; if (!closed) UpdateButtons(); }
+    }
+
+    private void Start(bool remoteArm=false)
+    {
+        if (closed || share is not null || NativeBusy || !start.IsEnabled || (remoteArm&&LocalMode)) return;
+        var targets=Mode is "window" or "windows" ? windows.SelectedItems.Cast<SemanticWindowBackend.Target>().ToArray() : [];
+        var screens=Mode=="monitor" && monitors.SelectedItem is SemanticMonitor one ? new[]{one} :
+            Mode=="desktop" ? availableMonitors.ToArray() : [];
+        var scope=new SemanticScopeBackend(Mode,targets,screens);
+        var s=new Share(scope,LocalMode,!remoteArm);
+        if (!s.Scope.IsCurrent()) { s.Stop.Dispose(); status.Text=T("Область изменилась. Обнови список.","Scope changed. Refresh sources."); return; }
+        connectionHost?.Advance();
+        Volatile.Write(ref share,s);
+        if(!s.LocalVoice)
+            pairing.Text=T("Если клиент подключён, ИИ может работать только в этом сеансе.","If connected, AI can work only within this session.");
+        else pairing.Text=T("Локальный голос. Удалённое управление и показ экрана выключены.","Local voice. Remote control and screen sharing are off.");
+        status.Text=remoteArm?T("Готов к удалённому запуску; управление ещё выключено.","Remote start armed; control is still off."):
+            T("Управление включено. Показ экрана выключен.","Control active. Screen sharing is off.");
+        OpenOverlay(s);
+        if(s.LocalVoice) EnableLocalVoice(s);
+        else if(webOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
+        UpdateButtons();
+    }
+
+    // Linking alone does not grant access or arm a scope.
+    private async Task LinkWebDeviceAsync(Uri relay)
+    {
+        if(linkStop is { } existing){existing.Cancel();return;}
+        if(share is not null||closed||webOrigin!=relay)return;
+        using var stopLink=new CancellationTokenSource();
+        linkStop=stopLink;UpdateButtons();
+        try
+        {
+            using var client=SemanticWebAgent.NewClient();
+            var binding=await PersistentDeviceClient.LinkAsync(client,relay,(prompt,token)=>Dispatcher.InvokeAsync(()=>
+            {
+                if(token.IsCancellationRequested||closed)return;
+                pairing.Text=T("Войди на странице и введи код: ","Sign in on the page and enter code: ")+prompt.UserCode;
+                try{Process.Start(new ProcessStartInfo(prompt.VerificationUri.AbsoluteUri){UseShellExecute=true});}
+                catch(Exception){pairing.Text+=" · "+prompt.VerificationUri.AbsoluteUri;}
+            }).Task,stopLink.Token);
+            if(stopLink.IsCancellationRequested||closed)
+            {
+                try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
+                return;
+            }
+            try{PersistentDeviceStore.Save(OpsDock.Infrastructure.AppPaths.DataDirectory,binding,relay);webDevice=binding;}
+            catch
+            {
+                try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
+                throw;
+            }
+            pairing.Text=T("Готово. Теперь можно выбрать окна и начать работу.","Done. Select windows and start.");
+        }
+        catch(OperationCanceledException){if(!closed)pairing.Text=T("Привязка отменена.","Link cancelled.");}
+        catch(Exception){if(!closed)pairing.Text=T("Не удалось привязать компьютер. Проверь подключение.","Could not link the computer. Check connection.");}
+        finally{linkStop=null;if(!closed)UpdateButtons();}
+    }
+
+    private async Task UnlinkWebDeviceAsync(Uri relay)
+    {
+        if(share is not null||closed||linkStop is not null||webDevice is not { } binding)return;
+        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        linkStop=cancel;UpdateButtons();
+        try
+        {
+            using var client=SemanticWebAgent.NewClient();
+            await PersistentDeviceClient.RevokeAsync(client,binding,relay,cancel.Token);
+            PersistentDeviceStore.ForgetLocal(OpsDock.Infrastructure.AppPaths.DataDirectory);webDevice=null;
+            pairing.Text=T("Компьютер отвязан.","Computer unlinked.");
+        }
+        catch(Exception){if(!closed)pairing.Text=T("Не удалось подтвердить отвязку. Попробуй позже.","Unlink not confirmed. Try later.");}
+        finally{linkStop=null;if(!closed)UpdateButtons();}
+    }
+
+    // Triggered solely from local Start/Prepare; no network on application launch.
+    private async Task PairWebAsync(Share s,Uri relay)
+    {
+        if(connectionHost is not { } host || !ReferenceEquals(share,s)||s.LocalVoice)return;
+        long epoch=host.Epoch;
+        try
+        {
+            using var client=SemanticWebAgent.NewClient();
+            var binding=webDevice??throw new InvalidOperationException("Device link required.");
+            var grant=await PersistentDeviceClient.ArmAsync(client,binding,relay,epoch,()=>host.Epoch,s.Stop.Token);
+            if(!ReferenceEquals(share,s)||host.Epoch!=epoch||s.Stop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    using var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,grant.AgentEndpoint);
+                    request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",grant.AgentToken);
+                    request.Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{op="revoke",lease=grant.Lease}),System.Text.Encoding.UTF8,"application/json");
+                    using var ignored=await client.SendAsync(request,finish.Token);
+                }catch(Exception){}
+                return;
+            }
+            overlay?.SetReport(T("Сообщение","Message"),T("Подключено. Можно работать в ChatGPT.","Connected. You can use ChatGPT now."));
+            await host.RunWebPairingAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,s.Stop.Token);
+        }
+        catch(OperationCanceledException) { RevokeIf(s,T("Подключение остановлено.","Connection stopped.")); }
+        catch(Exception) { RevokeIf(s,T("Не удалось подключиться. Попробуй начать новый сеанс.","Couldn't connect. Start a new session.")); }
+    }
+
+    private void OpenOverlay(Share s)
+    {
+        if(overlay is { } previous){overlay=null;previous.CloseFromSession();}
+        overlay=new SemanticSessionOverlay(
+            ()=>Revoke(T("Доступ отозван.","Access revoked.")),
+            ()=>Revoke(T("Выбери другие окна или монитор.","Choose other windows or a monitor.")),
+            CopyConfiguration,()=>{if(!closed){Show();Activate();}},enabled=>SetMicrophone(s,enabled),enabled=>SetSpeech(s,enabled),
+            enabled=>SetFrameEnabled(s,enabled),()=>ToggleRecording(s));
+        UpdateOverlay();
+        overlay.Show();
+        if(!fixtureQaRunning)
+        {
+            hiddenForOverlay=true;
+            Hide();
+        }
+    }
+
+    private void UpdateOverlay()
+    {
+        if(overlay is null||share is not { } s)return;
+        string label=s.Scope.Mode switch
+        {
+            "windows"=>T("Окна: ","Windows: ")+s.Scope.Targets.Count,
+            "monitor"=>T("Монитор: ","Monitor: ")+s.Scope.Monitors.FirstOrDefault()?.Id,
+            "desktop"=>T("Рабочий стол · мониторов: ","Desktop · monitors: ")+s.Scope.Monitors.Count,
+            _=>T("Окно: ","Window: ")+s.Scope.Targets.FirstOrDefault()?.Title
+        };
+        overlay.Update(s.LocalVoice,s.Active,label,status.Text,s.MicEnabled,s.Voice?.IsModelReady==true,
+            s.SpeechEnabled,!s.LocalVoice||s.Voice?.IsEnabled==true,s.FrameEnabled,s.Recording);
+    }
+
+    private void SetFrameEnabled(Share s,bool enabled)
+    {
+        if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested||!s.Active||s.LocalVoice)return;
+        if(s.FrameEnabled==enabled)return;
+        s.FrameEnabled=false;
+        Interlocked.Increment(ref s.FrameEpoch);
+        var old=s.FrameLease;s.FrameLease=null;
+        if(old is not null){old.Cancel();old.Dispose();}
+        if(enabled){s.FrameLease=new();s.FrameEnabled=true;}
+        status.Text=enabled?T("Показ экрана включён для выбранных окон или мониторов.","Screen sharing is on for selected windows or monitors."):
+            T("Показ экрана выключен; управление работает.","Screen sharing off; control stays active.");
+        UpdateButtons();
+    }
+
+    private LocalVoiceController CreateVoiceController(Share s) => new(
+        level=>_ = Dispatcher.InvokeAsync(()=>{if(ReferenceEquals(share,s)&&s.LocalVoice&&s.MicEnabled)overlay?.SetLevel(level);}),
+        transcript=>_ = Dispatcher.InvokeAsync(()=>{if(ReferenceEquals(share,s)&&s.LocalVoice&&s.MicEnabled)overlay?.SetTranscript(transcript);}),
+        state=>_ = Dispatcher.InvokeAsync(()=>
+        {
+            if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested)return;
+            s.Recording=s.LocalVoice&&s.Voice?.HasPendingUtterance==true;
+            status.Text=state;UpdateButtons();
+        }),
+        (intent,ct)=>Dispatcher.InvokeAsync(()=>HandleVoiceIntentAsync(s,intent,ct)).Task.Unwrap());
+
+    private void EnableLocalVoice(Share s)
+    {
+        if(!ReferenceEquals(share,s)||!s.LocalVoice||s.Stop.IsCancellationRequested)return;
+        try
+        {
+            s.Voice=CreateVoiceController(s);
+            s.Voice.SetReportSpeech(s.SpeechEnabled);
+            // Start configures speech/local model only. The mic remains muted;
+            // PTT requires a second, explicit local action.
+            var preferences=ConsumerAppearance.Read();
+            s.Voice.SetVoice(null,preferences.VoiceRate);
+            s.Voice.Start(preferences.VoiceModelPath);
+            s.Voice.SetMuted(true);
+            status.Text=T("Проверяю локальную модель. Микрофон пока выключен.","Checking local model. Microphone stays muted.");
+        }
+        catch(Exception)
+        {
+            s.Voice?.Dispose();s.Voice=null;
+            status.Text=T("Локальный голос недоступен. Проверь модель в настройках или выбери ChatGPT.","Local voice unavailable. Check the model in settings or choose ChatGPT.");
+        }
+    }
+
+    private void SetMicrophone(Share s,bool enabled)
+    {
+        if(!ReferenceEquals(share,s)||!s.Active||!s.LocalVoice||s.Stop.IsCancellationRequested||s.Voice is not {IsModelReady:true} voice)return;
+        s.MicEnabled=enabled;
+        voice.SetMuted(!enabled);
+        s.MicEnabled=enabled&&!voice.IsMuted;
+        if(!s.MicEnabled){s.Recording=false;overlay?.SetLevel(0);overlay?.SetTranscript("");}
+        status.Text=s.MicEnabled?T("Микрофон готов. Нажми «Говорить» для записи.","Microphone ready. Select Speak to record."):
+            T("Микрофон выключен.","Microphone muted.");
+        UpdateButtons();
+    }
+
+    private void SetSpeech(Share s,bool enabled)
+    {
+        if(!ReferenceEquals(share,s)||!s.Active||s.Stop.IsCancellationRequested)return;
+        if(!s.LocalVoice&&enabled&&s.Voice is null)
+        {
+            try
+            {
+                s.Voice=CreateVoiceController(s);
+                s.Voice.SetVoice(null,ConsumerAppearance.Read().VoiceRate);
+                s.Voice.StartSpeechOnly(); // ChatGPT audio never enters this app.
+            }
+            catch(Exception)
+            {
+                s.Voice?.Dispose();s.Voice=null;enabled=false;
+                status.Text=T("Локальная озвучка недоступна.","Local speech unavailable.");
+            }
+        }
+        s.SpeechEnabled=enabled&&s.Voice is not null;
+        s.Voice?.SetReportSpeech(s.SpeechEnabled);
+        UpdateButtons();
+    }
+
+    private async void ToggleRecording(Share s)
+    {
+        if(!ReferenceEquals(share,s)||!s.Active||!s.LocalVoice||!s.MicEnabled||
+            s.Stop.IsCancellationRequested||s.Voice is not {IsModelReady:true} voice)return;
+        try
+        {
+            if(voice.HasPendingUtterance)
+            {
+                s.Recording=false;UpdateButtons();
+                await voice.EndPushToTalkAsync();
+            }
+            else
+            {
+                voice.BeginPushToTalk();
+                s.Recording=voice.HasPendingUtterance;
+                UpdateButtons();
+            }
+        }
+        catch(Exception)
+        {
+            if(ReferenceEquals(share,s))
+            {s.Recording=false;status.Text=T("Запись недоступна.","Recording unavailable.");UpdateButtons();}
+        }
+    }
+
+    private async Task<string> HandleVoiceIntentAsync(Share s,LocalVoiceIntent intent,CancellationToken token)
+    {
+        if(!ReferenceEquals(share,s)||!s.Active||!s.LocalVoice||!s.MicEnabled||s.Stop.IsCancellationRequested||token.IsCancellationRequested)
+            return T("Доступ выключен.","Access is off.");
+        if(intent.Kind==LocalVoiceCommand.Stop)
+        {
+            Revoke(T("Локальный сеанс остановлен.","Local session stopped."));
+            return T("Остановлено.","Stopped.");
+        }
+        if(intent.Kind==LocalVoiceCommand.Repeat)
+            return string.IsNullOrEmpty(s.LastReport)?T("Сообщений пока нет.","No reports yet."):s.LastReport;
+        if(intent.Kind==LocalVoiceCommand.Observe)
+        {
+            var response=await RouteAsync(new("observe"),token);
+            if(!ReferenceEquals(share,s))return T("Доступ отозван.","Access revoked.");
+            var result=ResponseStatus(response);
+            if(result!="observed")return Finish(T("Наблюдение не удалось: ","Observation failed: ")+result);
+            string items=string.Join("; ",s.Controls.Take(6).Select((c,i)=>(i+1)+": "+c.Name));
+            return Finish(T("Элементов: ","Controls: ")+s.Controls.Count+". "+items+
+                (s.Controls.Count>6?T(". Показаны первые шесть.",". First six shown."):""));
+        }
+        if(s.Busy||NativeBusy)return Finish(T("Предыдущая операция ещё выполняется.","Previous operation is still running."));
+        if(s.Controls.Count==0||Stopwatch.GetElapsedTime(s.ObservedAt)>TimeSpan.FromSeconds(30))
+            return Finish(T("Сначала скажи «обнови элементы».","First say refresh controls."));
+        int index=intent.Index is int n?n-1:controls.SelectedIndex;
+        if(index<0||index>=s.Controls.Count)
+            return Finish(T("Укажи номер элемента из текущего списка.","Specify a control number from the current list."));
+        var element=s.Controls[index];
+        controls.SelectedIndex=index;
+        if(intent.Kind==LocalVoiceCommand.Select)return Finish(T("Выбран элемент ","Selected control ")+(index+1)+": "+element.Name);
+        string? kind=intent.Kind switch
+        {
+            LocalVoiceCommand.Invoke=>"invoke",LocalVoiceCommand.Toggle=>"toggle",LocalVoiceCommand.Expand=>"expand",
+            LocalVoiceCommand.Collapse=>"collapse",LocalVoiceCommand.ScrollUp=>"scroll_up",LocalVoiceCommand.ScrollDown=>"scroll_down",
+            LocalVoiceCommand.SetText=>"set_text",_=>null
+        };
+        if(kind is null||!element.Actions.Contains(kind,StringComparer.Ordinal))
+            return Finish(T("Это действие недоступно для выбранного элемента.","That action is unavailable for the selected control."));
+        var args=new Dictionary<string,string>{{"op","action"},{"kind",kind},{"ref",element.Ref}};
+        if(kind=="set_text"&&intent.Text is { } text)args["text"]=text;
+        var request=SemanticRequest.Parse(System.Text.Json.JsonSerializer.Serialize(args));
+        if(request is null)return Finish(T("Укажи допустимый текст или команду.","Specify valid text or a command."));
+        var reply=await RouteAsync(request,token);
+        return Finish(T("Результат: ","Result: ")+ResponseStatus(reply)+T(". Для следующего действия обнови элементы.",". Refresh controls for the next action."));
+
+        string Finish(string text)
+        {
+            PublishReport(s,T("Локальный OpsDock","Local OpsDock"),text,speak:false);
+            return text;
+        }
+    }
+
+    private static string ResponseStatus(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
+        .TryGetProperty("status",out var status)?status.GetString()??"unknown":"unknown";
+
+    private void PublishReport(Share s,string kind,string text,bool speak=true)
+    {
+        if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested||!s.Active)return;
+        s.LastReport=text;
+        overlay?.SetReport(kind,text);
+        if(speak&&s.SpeechEnabled)s.Voice?.Speak(text,report:true);
+    }
+
+    private void CopyCommand()
+    {
+        if (connectionHost is null || LocalMode) return;
+        string tool = System.IO.Path.Combine(AppContext.BaseDirectory, "SemanticMcp", "OpsDock.SemanticMcp.exe");
+        string command = $"codex mcp add opsdock-semantic -- \"{tool}\" --config \"{connectionHost.ConfigPath}\"";
+        System.Windows.Clipboard.SetText(command);
+        status.Text = T("Команда скопирована. Выполни один раз или запусти Connect-MCP.cmd.","Command copied. Run once or use Connect-MCP.cmd.");
+    }
+
+    private void CopyConfiguration()
+    {
+        if(connectionHost is null||LocalMode)return;
+        string tool=System.IO.Path.Combine(AppContext.BaseDirectory,"SemanticMcp","OpsDock.SemanticMcp.exe");
+        var config=new {command=tool,args=new[]{"--config",connectionHost.ConfigPath}};
+        System.Windows.Clipboard.SetText(System.Text.Json.JsonSerializer.Serialize(config,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+        status.Text=T("Скопированы данные для установленного клиента. Для браузера они не подходят.","Copied desktop setup. Not for a web browser.");
+        UpdateButtons();
+    }
+
+    internal bool HasRemoteShare=>Volatile.Read(ref share) is {LocalVoice:false,Stop.IsCancellationRequested:false};
+    internal bool ConnectionAuthorized()
+    {
+        var current=Volatile.Read(ref share);
+        // Idle requests may receive explicit not-armed/idle errors; actual
+        // access is gated by RouteAsync and the persistent session epoch.
+        return current is null||current.LocalVoice||(!current.Stop.IsCancellationRequested&&current.Scope.IsCurrent());
+    }
+    internal bool ConnectionFrameEnabled()=>Volatile.Read(ref share) is {LocalVoice:false,Active:true,FrameEnabled:true,Stop.IsCancellationRequested:false};
+    internal long ConnectionFrameEpoch()=>Volatile.Read(ref share) is { } current?Interlocked.Read(ref current.FrameEpoch):0;
+    internal Task<object> RouteEndpointAsync(SemanticRequest req,CancellationToken token)=>RouteAsync(req,token,remote:true);
+
+    private async Task<object> RouteAsync(SemanticRequest req, CancellationToken token,bool remote=false)
+    {
+        if (token.IsCancellationRequested || closed || share is not { } s || s.Stop.IsCancellationRequested)
+            return SemanticPipeEndpoint.Error("access_revoked");
+        if (req.Op == "stop")
+        {
+            Revoke(T("Управление остановлено из ChatGPT.", "Control stopped from ChatGPT."));
+            return new { ok = true, status = "stopped" };
+        }
+        if (!s.Scope.IsCurrent())
+        {
+            Revoke(T("Целевое окно изменилось.", "Target changed."));
+            return SemanticPipeEndpoint.Error("target_changed");
+        }
+        if (req.Op == "status") return new {ok=true,status=s.Active?"active":"armed",pending=!s.Active,busy=s.Busy,mode=s.Scope.Mode,
+            assistant=s.LocalVoice?"local_voice":"chatgpt",frameEnabled=s.FrameEnabled,scrollAllowed=s.Active};
+        if(req.Op=="start")
+        {
+            if(!remote||s.LocalVoice)return SemanticPipeEndpoint.Error("remote_start_not_armed");
+            if(s.Active)return new {ok=true,status="active"};
+            s.Active=true;
+            status.Text=T("Удалённый сеанс включён. Показ экрана выключен.","Remote control active. Screen sharing off.");
+            UpdateButtons();
+            return new {ok=true,status="active"};
+        }
+        if(!s.Active)return SemanticPipeEndpoint.Error("remote_start_required");
+        if(remote&&s.LocalVoice)return SemanticPipeEndpoint.Error("local_voice_only");
+        if(req.Op=="report")
+        {
+            if(!remote||s.LocalVoice||req.Text is null||req.Kind is null)return SemanticPipeEndpoint.Error("report_not_allowed");
+            var label=req.Kind switch {"question"=>T("Вопрос","Question"),"clarification"=>T("Уточнение","Clarification"),
+                "action"=>T("Действие","Action"),_=>T("Сообщение ChatGPT","ChatGPT message")};
+            PublishReport(s,label,req.Text);
+            return new {ok=true,status="reported"};
+        }
+        if (s.Busy || NativeBusy) return SemanticPipeEndpoint.Error("busy");
+        if (req.Op == "observe") return await ObserveAsync(s, token);
+        if(req.Op=="frame")
+        {
+            if(s.LocalVoice||!s.FrameEnabled||s.FrameLease is not { } lease)return SemanticPipeEndpoint.Error("frame_disabled");
+            long epoch=Interlocked.Read(ref s.FrameEpoch);
+            s.Busy=true; UpdateButtons();
+            using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token,lease.Token);
+            limit.CancelAfter(TimeSpan.FromSeconds(14));
+            try
+            {
+                var response=await SemanticFrameCapture.CaptureAsync(s.Scope,limit.Token);
+                if(!ReferenceEquals(share,s)||limit.IsCancellationRequested||!s.Scope.IsCurrent()||!s.FrameEnabled||epoch!=Interlocked.Read(ref s.FrameEpoch))
+                    return SemanticPipeEndpoint.Error("access_revoked");
+                return response;
+            }
+            catch(OperationCanceledException) { return SemanticPipeEndpoint.Error("frame_interrupted"); }
+            catch(Exception) { return SemanticPipeEndpoint.Error("frame_failed"); }
+            finally {s.Busy=false; if(!closed) UpdateButtons();}
+        }
+        if (req.Op == "point")
+        {
+            var point = s.Controls.FirstOrDefault(c => c.Ref == req.Ref);
+            if (point is null || Stopwatch.GetElapsedTime(s.ObservedAt) > TimeSpan.FromSeconds(30))
+                return SemanticPipeEndpoint.Error("unknown_or_expired_control");
+            // Guide only: an outline may be stale if the app moved since observation.
+            ShowMarker(point);
+            return new { ok = true, status = "marked_observed_position", action = false };
+        }
+        if (req.Op != "action" || req.Kind is null) return SemanticPipeEndpoint.Error("invalid_operation");
+        var control = s.Controls.FirstOrDefault(c => c.Ref == req.Ref && c.Actions.Contains(req.Kind, StringComparer.Ordinal));
+        if (control is null || Stopwatch.GetElapsedTime(s.ObservedAt) > TimeSpan.FromSeconds(30)) return SemanticPipeEndpoint.Error("unknown_or_expired_control");
+        ShowMarker(control);
+        return await ActAsync(s, req, token);
+    }
+
+    private async Task<object> ObserveAsync(Share s, CancellationToken token)
+    {
+        s.Busy = true; UpdateButtons();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token, token);
+        limit.CancelAfter(TimeSpan.FromSeconds(13));
+        try
+        {
+            CancellationToken ct = limit.Token;
+            s.Controls = await RunNative(() => s.Scope.Observe(ct)).WaitAsync(ct);
+            if (!ReferenceEquals(share,s) || limit.IsCancellationRequested) return SemanticPipeEndpoint.Error("access_revoked");
+            s.ObservedAt = Stopwatch.GetTimestamp();
+            controls.ItemsSource = s.Controls; controls.SelectedIndex = -1;
+            status.Text = T("Найдено элементов: ", "Controls found: ") + s.Controls.Count;
+            return new { ok = true, status = "observed", controls = s.Controls.Select(c => new
+            {
+                @ref = c.Ref, name = c.Name, role = c.Role, actions = c.Actions
+            }), truncated = s.Scope.ObservationLimited, expiresInSeconds = 30, singleUse = true };
+        }
+        catch (OperationCanceledException) { RevokeIf(s, T("Наблюдение прервано. Начни новый сеанс.", "Observation interrupted. Start a new session.")); return SemanticPipeEndpoint.Error("observation_interrupted"); }
+        catch (Exception) { RevokeIf(s, T("Наблюдение не удалось.", "Observation failed.")); return SemanticPipeEndpoint.Error("observation_failed"); }
+        finally { s.Busy = false; if (!closed) UpdateButtons(); }
+    }
+
+    private async Task ExecuteLocalAsync()
+    {
+        if (share is not { Busy: false, Active:true } s || NativeBusy || controls.SelectedItem is not SemanticWindowBackend.Control c ||
+            kinds.SelectedItem is not string kind || !c.Actions.Contains(kind)) return;
+        var text = kind == "set_text" ? value.Text : null;
+        var args = new Dictionary<string, string> { ["op"] = "action", ["ref"] = c.Ref, ["kind"] = kind };
+        if (text is not null) args["text"] = text;
+        var req = SemanticRequest.Parse(System.Text.Json.JsonSerializer.Serialize(args));
+        if (req is null) { status.Text = T("Недопустимый текст.", "Invalid text."); return; }
+        ShowMarker(c);
+        await ActAsync(s, req, CancellationToken.None);
+    }
+
+    private async Task<object> ActAsync(Share s, SemanticRequest req, CancellationToken token)
+    {
+        if (!ReferenceEquals(share,s) || !s.Active || s.Stop.IsCancellationRequested || token.IsCancellationRequested || NativeBusy) return SemanticPipeEndpoint.Error("access_revoked");
+        s.Busy = true; status.Text=T("Выполняю действие: ","Performing action: ")+req.Kind; UpdateButtons();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token, token);
+        limit.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            CancellationToken ct = limit.Token;
+            var outcome = await RunNative(() => s.Scope.Act(req.Ref!, req.Kind!, req.Text, ct,
+                () => !ct.IsCancellationRequested && !s.Stop.IsCancellationRequested)).WaitAsync(ct);
+            if (!ReferenceEquals(share,s) || limit.IsCancellationRequested) return SemanticPipeEndpoint.Error("outcome_unknown");
+            s.Controls = []; controls.ItemsSource = null; value.Clear();
+            status.Text = T("Результат: ", "Result: ") + outcome + T(". Для следующего действия обнови элементы.", ". Refresh controls before the next action.");
+            if (outcome is "target_changed" or "target_changed_after_dispatch" or "outcome_unknown" || !s.Scope.IsCurrent())
+            {
+                if(outcome is "verified" or "dispatched_unverified" or "dispatched_focus_changed")
+                    outcome = "target_changed_after_dispatch";
+                Revoke(T("Результат: ", "Result: ") + outcome + T(". Доступ отозван; не повторяй действие автоматически.", ". Access revoked; do not retry automatically."));
+            }
+            return new { ok = outcome is "verified" or "dispatched_unverified" or "dispatched_focus_changed", status = outcome, mustObserveAgain = true };
+        }
+        catch (OperationCanceledException) { RevokeIf(s, T("Действие прервано; результат неизвестен. Не повторяй автоматически.", "Action interrupted; outcome unknown. Do not retry automatically.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
+        catch (Exception) { RevokeIf(s, T("Действие не завершилось; результат неизвестен.", "Action did not complete; outcome unknown.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
+        finally { s.Busy = false; if (!closed) UpdateButtons(); }
+    }
+
+    private void ShowMarker(SemanticWindowBackend.Control c)
+    {
+        if(c.Width<=0||c.Height<=0)return;
+        int x=c.X+c.Width/2,y=c.Y+c.Height/2;
+        bool motion=ConsumerAppearance.Read().LiveBackground;
+        try
+        {
+            if(marker is { } current)current.MoveTo(x,y,motion);
+            else
+            {
+                var previous=lastMarkerPoint;
+                bool glide=motion&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast&&previous.HasValue;
+                var origin=glide?previous.GetValueOrDefault():(X:x,Y:y);
+                var created=new SemanticPointerMarker(origin.Item1,origin.Item2);
+                marker=created;
+                created.Closed+=(_,_)=>{if(ReferenceEquals(marker,created))marker=null;};
+                if(glide)created.Loaded+=(_,_)=>created.MoveTo(x,y,true);
+                created.Show();
+            }
+            lastMarkerPoint=(x,y);
+        }
+        catch(Exception){marker=null;} // Visual-only; never input or pointer relocation.
+    }
+
+    private void RevokeIf(Share expected, string reason)
+    {
+        if (ReferenceEquals(share, expected)) Revoke(reason);
+    }
+
+    private void Revoke(string reason)
+    {
+        if (share is { } old)
+        {
+            connectionHost?.Advance();
+            Volatile.Write(ref share,null);
+            old.Active=false;old.FrameEnabled=false;Interlocked.Increment(ref old.FrameEpoch);
+            old.Stop.Cancel(); // Any provider call already dispatched may finish; never retry it.
+            if(old.FrameLease is { } lease){lease.Cancel();lease.Dispose();old.FrameLease=null;}
+            old.Voice?.Stop();old.Voice?.Dispose();old.Voice=null;
+            old.Controls = [];
+        }
+        marker?.Close(); marker = null;lastMarkerPoint=null;
+        controls.ItemsSource = null; pairing.Text = ""; value.Clear();
+        status.Text = reason;
+        if(overlay is { } current){overlay=null;current.CloseFromSession();}
+        if(hiddenForOverlay)
+        {
+            hiddenForOverlay=false;
+            if(!closed){Show();Activate();}
+        }
+        if (!closed) UpdateButtons();
+    }
+}
+
+// Display-only guide. The arrow tip follows the referenced control in physical
+// screen coordinates; it neither moves the user's cursor nor dispatches input.
+internal sealed class SemanticPointerMarker : Window
+{
+    private const int NoActivate = 0x08000000, Transparent = 0x20, ToolWindow = 0x80;
+    private const uint NoActivatePos = 0x0010, NoSize = 0x0001, NoOwnerZOrder = 0x0200;
+    private const double MarkerWidth = 44, MarkerHeight = 48, Tip = 8;
+    private readonly DispatcherTimer expiry;
+    private readonly DispatcherTimer glideTimer;
+    private long started;
+    private double fromX,fromY,currentX,currentY,toX,toY;
+    internal SemanticPointerMarker(int x, int y)
+    {
+        Width = MarkerWidth; Height = MarkerHeight; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
+        ShowActivated = false; ShowInTaskbar = false; Focusable = false; IsHitTestVisible = false;
+        Content = new W.Viewbox { Stretch = Stretch.Fill, Child = new PointerArtwork(), IsHitTestVisible = false };
+        currentX=toX=x;currentY=toY=y;
+        expiry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.7) };
+        expiry.Tick += (_, _) => Close();
+        glideTimer=new DispatcherTimer(DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(16)};
+        glideTimer.Tick+=(_,_)=>GlideTick();
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            _ = SetWindowLongPtr(hwnd, -20, (nint)(GetWindowLongPtr(hwnd, -20).ToInt64() | NoActivate | Transparent | ToolWindow));
+            // Determine DPI on the target monitor instead of the owner monitor.
+            // In particular, negative origins must not be interpreted as DIPs.
+            _ = SetWindowPos(hwnd, new(-1), x, y, 0, 0, NoActivatePos | NoSize | NoOwnerZOrder);
+            Place(hwnd, x, y);
+        };
+        Loaded += (_, _) =>
+        {
+            // WPF's initial layout may adjust HWND dimensions during a DPI
+            // transition. Restore the exact physical anchor after layout.
+            Place(new WindowInteropHelper(this).Handle, x, y);
+            expiry.Start();
+        };
+        Closed += (_, _) => {expiry.Stop();glideTimer.Stop();};
+    }
+
+    internal void MoveTo(int x,int y,bool animate)
+    {
+        if(!IsLoaded)return;
+        expiry.Stop();expiry.Start();
+        toX=x;toY=y;
+        if(!animate||!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast)
+        {
+            glideTimer.Stop();currentX=x;currentY=y;
+            Place(new WindowInteropHelper(this).Handle,x,y);return;
+        }
+        fromX=currentX;fromY=currentY;started=Stopwatch.GetTimestamp();
+        glideTimer.Start();
+    }
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal bool IsGlidingForQa=>glideTimer.IsEnabled;
+    internal (int X,int Y) TipForQa=>((int)Math.Round(currentX),(int)Math.Round(currentY));
+#endif
+    private void GlideTick()
+    {
+        double t=Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds/180d,0,1);
+        // Ease out from the last rendered physical position, not WPF logical coordinates.
+        double eased=1-Math.Pow(1-t,3);
+        currentX=fromX+(toX-fromX)*eased;currentY=fromY+(toY-fromY)*eased;
+        if(!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast)t=1;
+        if(t>=1){currentX=toX;currentY=toY;glideTimer.Stop();}
+        Place(new WindowInteropHelper(this).Handle,(int)Math.Round(currentX),(int)Math.Round(currentY));
+    }
+
+    private static void Place(nint hwnd, int x, int y)
+    {
+        uint dpi=GetDpiForWindow(hwnd);
+        Apply(dpi);
+        uint updated=GetDpiForWindow(hwnd);
+        if(updated!=dpi)Apply(updated); // Per-monitor DPI transition, including negative origins.
+        void Apply(uint physicalDpi)
+        {
+            var scale=physicalDpi is >=96 and <=768?physicalDpi/96d:1d;
+            int Px(double dip)=>(int)Math.Round(dip*scale);
+            _=SetWindowPos(hwnd,new(-1),x-Px(Tip),y-Px(Tip),Px(MarkerWidth),Px(MarkerHeight),
+                NoActivatePos|NoOwnerZOrder);
+        }
+    }
+
+    // Render-only sharp cursor. The exact physical tip is still (Tip,Tip).
+    // No glow ring, hit-test target, additional windows or backdrop blur.
+    private sealed class PointerArtwork : FrameworkElement
+    {
+        private static readonly Geometry Silhouette = Geometry.Parse(
+            "M 8,8 L 30.5,23.2 L 21.5,24.4 L 26.4,35.8 L 23.2,37.3 L 18.3,25.9 L 11.6,32.4 Z");
+        private static readonly Geometry Facet = Geometry.Parse(
+            "M 9.7,10.5 L 27.1,22.4 L 20.0,23.4 L 18.6,24.5 Z");
+        internal PointerArtwork()
+        {
+            Width=MarkerWidth;Height=MarkerHeight;
+            IsHitTestVisible=false;Focusable=false;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            bool high=SystemParameters.HighContrast;
+            var accent=TryFindResource("AccentBrush") as SolidColorBrush;
+            var color=accent?.Color??System.Windows.Media.Color.FromRgb(101,181,217);
+            System.Windows.Media.Color Tint(byte alpha,byte target,double f)=>
+                System.Windows.Media.Color.FromArgb(alpha,(byte)(color.R+(target-color.R)*f),
+                    (byte)(color.G+(target-color.G)*f),(byte)(color.B+(target-color.B)*f));
+            System.Windows.Media.Pen Outline(System.Windows.Media.Brush brush,double width)=>
+                new(brush,width){LineJoin=PenLineJoin.Miter,MiterLimit=2.5};
+            if(high)
+            {
+                dc.DrawGeometry(System.Windows.SystemColors.HighlightBrush,
+                    Outline(System.Windows.SystemColors.WindowTextBrush,3.8),Silhouette);
+                dc.DrawGeometry(null,Outline(System.Windows.SystemColors.WindowBrush,1.8),Silhouette);
+                return;
+            }
+
+            // Narrow, layered shadow follows the silhouette rather than a halo.
+            var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(44,0,0,0));
+            dc.PushTransform(new TranslateTransform(1.0,1.9));
+            dc.DrawGeometry(shadow,Outline(shadow,3.0),Silhouette);
+            dc.Pop();
+            var glass=new LinearGradientBrush{StartPoint=new System.Windows.Point(.10,0),EndPoint=new System.Windows.Point(.93,1)};
+            glass.GradientStops.Add(new GradientStop(Tint(226,255,.82),0));
+            glass.GradientStops.Add(new GradientStop(Tint(205,255,.28),.38));
+            glass.GradientStops.Add(new GradientStop(Tint(226,0,.24),1));
+            var darkEdge=new SolidColorBrush(Tint(228,0,.87));
+            var lightEdge=new SolidColorBrush(System.Windows.Media.Color.FromArgb(232,250,253,255));
+            dc.DrawGeometry(glass,Outline(darkEdge,2.4),Silhouette);
+            dc.DrawGeometry(null,Outline(lightEdge,.8),Silhouette);
+            var reflectedLight=new LinearGradientBrush(
+                System.Windows.Media.Color.FromArgb(120,255,255,255),
+                System.Windows.Media.Color.FromArgb(6,255,255,255),
+                new System.Windows.Point(0,0),new System.Windows.Point(1,1));
+            dc.DrawGeometry(reflectedLight,null,Facet);
+        }
+#if OPSDOCK_CONSUMER_VALIDATION
+        internal static void VerifyGeometry()
+        {
+            if(Silhouette.Bounds.Left!=Tip||Silhouette.Bounds.Top!=Tip||
+                Silhouette.Bounds.Right>MarkerWidth-5||Silhouette.Bounds.Bottom>MarkerHeight-5||
+                !Silhouette.FillContains(new System.Windows.Point(15,18)))
+                throw new InvalidOperationException("Pointer geometry or physical anchor changed.");
+        }
+#endif
+    }
+
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal static void VerifyArtworkForQa()=>PointerArtwork.VerifyGeometry();
+#endif
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+}
+
+
+
+public partial class ShellWindow
+{
+    private SemanticControlWindow? semanticPanel;
+    private SemanticConnectionHost? semanticConnection;
+
+    private void InitializeSemanticConnection()
+    {
+        if(semanticConnection is not null)return;
+        try {semanticConnection=new SemanticConnectionHost(Dispatcher);}
+        catch(Exception) { /* Local voice remains available; setup explains the failure. */ }
+    }
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal async Task VerifyStartupIdleForQaAsync()
+    {
+        if(semanticConnection is null||semanticPanel is not null)
+            throw new InvalidOperationException("Persistent MCP host was not initialized before panel entry.");
+        foreach(var op in new[]{"status","start"})
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            await using var pipe=new System.IO.Pipes.NamedPipeClientStream(".",semanticConnection.PipeName,System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(timeout.Token);
+            var bytes=System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new{op})+"\n");
+            await pipe.WriteAsync(bytes,timeout.Token);
+            var line=await SemanticPipeEndpoint.ReadLineAsync(pipe,SemanticPipeEndpoint.MaximumResponse,timeout.Token);
+            using var json=System.Text.Json.JsonDocument.Parse(line??throw new InvalidOperationException("Idle status missing."));
+            var result=json.RootElement;
+            if(op=="status"&&(!result.GetProperty("ok").GetBoolean()||result.GetProperty("status").GetString()!="idle")||
+               op=="start"&&result.GetProperty("ok").GetBoolean())
+                throw new InvalidOperationException("Startup persistent connection was not idle or granted control.");
+        }
+    }
+#endif
+    private void DisposeSemanticConnection()
+    {
+        if(semanticConnection is { } connection)
+        {semanticConnection=null;_=connection.DisposeAsync();}
+    }
+    private void SemanticControl_Click(object sender,RoutedEventArgs e)=>OpenSemanticControl(localVoice:false);
+    private void LocalVoiceControl_Click(object sender,RoutedEventArgs e)=>OpenSemanticControl(localVoice:true);
+    internal void OpenSemanticControl(bool localVoice=false)
+    {
+        if(semanticPanel is { } existing)
+        {
+            // Switching modes is a local action: never carry its prior grant.
+            if(existing.LocalMode==localVoice){existing.Show();existing.Activate();return;}
+            existing.Close();
+        }
+        InitializeSemanticConnection();
+        var panel=new SemanticControlWindow(this,semanticConnection,localVoice);
+        semanticPanel=panel;
+        panel.Closed+=(_,_)=>{if(ReferenceEquals(semanticPanel,panel))semanticPanel=null;};
+        panel.Show();
+    }
+}

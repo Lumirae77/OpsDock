@@ -12,6 +12,12 @@ public partial class ShellWindow : Window
     private readonly DispatcherTimer _resizeSaveTimer;
     private bool _hasLoaded;
     private bool _consumerLiveBackground = true;
+    private System.Windows.Controls.Grid? _animatedHoliday;
+    private object? _consumerWavePalette;
+    private readonly List<Action> _holidayMotionCleanup = [];
+    private DispatcherTimer? _consumerTipTimer;
+    private int _consumerTipIndex = -1;
+    private const int ConsumerTipCount = 12;
 
     public ShellWindow(ShellViewModel viewModel, LocalLogService logService)
     {
@@ -23,12 +29,14 @@ public partial class ShellWindow : Window
             Services.ConsumerTitleBar.Attach(this);
             SetResourceReference(LanguageProperty, "ConsumerLanguage");
             DeveloperShell.Visibility = Visibility.Collapsed;
-            ConsumerIntro.Visibility = Visibility.Visible;
+            ConsumerHome.Visibility = Visibility.Visible;
             Title = "OpsDock";
             MinWidth = 540;
             MinHeight = 465;
             RefreshConsumerShows();
             AttachConsumerGlassResponse();
+            foreach(var artwork in HolidayArtGroups())
+                artwork.IsVisibleChanged += (_,_)=>RefreshConsumerAtmosphere(_consumerLiveBackground);
             AttachConsumerGitHub();
             AttachConsumerMenu();
             IsVisibleChanged += (_, _) => RefreshConsumerAtmosphere(Services.ConsumerAppearance.Read().LiveBackground);
@@ -38,6 +46,7 @@ public partial class ShellWindow : Window
             {
                 SystemParameters.StaticPropertyChanged -= ConsumerSystemMotionChanged;
                 RefreshConsumerAtmosphere(false);
+                DisposeSemanticConnection();
             };
         }
 
@@ -67,7 +76,10 @@ public partial class ShellWindow : Window
             _hasLoaded = true;
             if (ConsumerBuild.Enabled)
             {
-                await InitializeConsumerIntroAsync();
+                RefreshConsumerAtmosphere(Services.ConsumerAppearance.Read().LiveBackground);
+                InitializeSemanticConnection();
+                AttachConsumerTips();
+                ConsumerSemanticButton.Focus();
                 return;
             }
             await viewModel.Dashboard.LoadAsync();
@@ -89,6 +101,50 @@ public partial class ShellWindow : Window
             _resizeSaveTimer.Stop();
         };
     }
+
+    private void AdvanceConsumerTip()
+    {
+        if(!IsVisible || WindowState==WindowState.Minimized || !ConsumerHome.IsVisible) return;
+        int next=Random.Shared.Next(ConsumerTipCount-1);
+        if(_consumerTipIndex<0) next=Random.Shared.Next(ConsumerTipCount);
+        else if(next>=_consumerTipIndex) next++;
+        _consumerTipIndex=next;
+        ConsumerTipText.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty,$"CTip{next}");
+        if(SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast &&
+            Services.ConsumerAppearance.Read().LiveBackground)
+        {
+            var fade=new System.Windows.Media.Animation.DoubleAnimation(.35,1,TimeSpan.FromMilliseconds(380));
+            ConsumerTipText.BeginAnimation(OpacityProperty,fade);
+        }
+        else ConsumerTipText.BeginAnimation(OpacityProperty,null);
+    }
+
+    private void AttachConsumerTips()
+    {
+        AdvanceConsumerTip();
+        _consumerTipTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(12)};
+        _consumerTipTimer.Tick+=(_,_)=>AdvanceConsumerTip();
+        _consumerTipTimer.Start();
+        Closed+=(_,_)=>{_consumerTipTimer?.Stop();_consumerTipTimer=null;};
+    }
+
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal void VerifyConsumerTipsForQa()
+    {
+        var seen=new HashSet<string>();
+        for(int i=0;i<32;i++)
+        {
+            var previous=ConsumerTipText.Text;
+            AdvanceConsumerTip();
+            var current=ConsumerTipText.Text;
+            if(string.IsNullOrWhiteSpace(current) || previous==current ||
+                !Enumerable.Range(0,ConsumerTipCount).Any(n=>Equals(TryFindResource($"CTip{n}"),current)))
+                throw new InvalidOperationException("Consumer hints must be valid and never repeat consecutively.");
+            seen.Add(current);
+        }
+        if(seen.Count<2) throw new InvalidOperationException("Consumer hints are not rotating.");
+    }
+#endif
 
     private static async Task RefreshVisibleSectionAsync(ShellViewModel viewModel)
     {
@@ -260,7 +316,7 @@ public partial class ShellWindow : Window
             ConsumerHome.ContextMenu is not { } menu) return false;
         if (!menu.IsOpen)
         {
-            menu.PlacementTarget = _consumerHomeReady ? ConsumerHome : ConsumerIntro;
+            menu.PlacementTarget = ConsumerHome;
             menu.Placement = placement;
             menu.IsOpen = true;
         }
@@ -272,26 +328,46 @@ public partial class ShellWindow : Window
         if (!ConsumerBuild.Enabled) return;
         Services.ConsumerMotion.FollowGlassCursor(this, ConsumerHero, ConsumerReflection,
             () => _consumerLiveBackground && IsVisible && WindowState != WindowState.Minimized);
-        var scale = new System.Windows.Media.ScaleTransform(1,1);
-        ConsumerShowButton.RenderTransformOrigin = new(.5,.5);
-        ConsumerShowButton.RenderTransform = scale;
-        void Scale(double size, bool release)
+        foreach(var button in new[]{ConsumerSemanticButton,ConsumerLocalVoiceButton})
         {
-            if (!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast) return;
-            var animation = new System.Windows.Media.Animation.DoubleAnimation(size,
-                TimeSpan.FromMilliseconds(release ? 238 : 112))
+        var scale = new System.Windows.Media.ScaleTransform(1,1);
+
+        button.RenderTransformOrigin = new(.5,.5);
+        button.RenderTransform = scale;
+        var glow=new System.Windows.Media.Effects.DropShadowEffect { BlurRadius=18, ShadowDepth=0, Opacity=0,
+            Color=System.Windows.Media.Colors.DeepSkyBlue, RenderingBias=System.Windows.Media.Effects.RenderingBias.Performance };
+        button.Effect=glow;
+        void Scale(double size, double light, bool release)
+        {
+            if (!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast || !_consumerLiveBackground)
             {
-                EasingFunction = release
-                    ? Services.ConsumerMotion.Spring()
-                    : new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+                scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty,null);
+                scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty,null);
+                glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,null);
+                scale.ScaleX=scale.ScaleY=1; glow.Opacity=0;
+                return;
+            }
+            if(button.TryFindResource("AccentBrush") is System.Windows.Media.SolidColorBrush accent)
+                glow.Color=accent.Color;
+            var animation = new System.Windows.Media.Animation.DoubleAnimation(size, TimeSpan.FromMilliseconds(release?220:95))
+            {
+                EasingFunction=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseOut }
             };
             scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, animation);
             scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, animation.Clone());
+            glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(light,TimeSpan.FromMilliseconds(170)));
         }
-        ConsumerShowButton.MouseEnter += (_, _) => Scale(1.018,true);
-        ConsumerShowButton.MouseLeave += (_, _) => Scale(1,true);
-        ConsumerShowButton.PreviewMouseLeftButtonDown += (_, _) => Scale(.975,false);
-        ConsumerShowButton.PreviewMouseLeftButtonUp += (_, _) => Scale(1.018,true);
+        button.MouseEnter += (_, _) => Scale(1.055,.66,true);
+        button.MouseLeave += (_, _) => Scale(button.IsKeyboardFocused?1.025:1,button.IsKeyboardFocused ? .35 : 0,true);
+        button.PreviewMouseLeftButtonDown += (_, _) => Scale(.975,.4,false);
+        button.PreviewMouseLeftButtonUp += (_, _) => Scale(button.IsMouseOver?1.055:1,button.IsMouseOver ? .66 : 0,true);
+        button.GotKeyboardFocus += (_,_)=>Scale(button.IsMouseOver?1.055:1.025,.35,true);
+        button.LostKeyboardFocus += (_,_)=>Scale(button.IsMouseOver?1.055:1,button.IsMouseOver ? .66 : 0,true);
+        button.PreviewKeyDown += (_,e)=>{if(e.Key is System.Windows.Input.Key.Space or System.Windows.Input.Key.Enter) Scale(.975,.4,false);};
+        button.PreviewKeyUp += (_,e)=>{if(e.Key is System.Windows.Input.Key.Space or System.Windows.Input.Key.Enter) Scale(button.IsMouseOver?1.055:1.025,.35,true);};
+        Closed += (_,_)=>Scale(1,0,false);
+        }
     }
 
     internal void RefreshConsumerAtmosphere(bool live)
@@ -299,14 +375,221 @@ public partial class ShellWindow : Window
         if (!ConsumerBuild.Enabled) return;
         _consumerLiveBackground = live;
         bool on = live && ConsumerHome.Visibility == Visibility.Visible && IsVisible && WindowState != WindowState.Minimized;
-        Services.ConsumerMotion.Ambient(ConsumerHaloNear, ConsumerNearShine, ConsumerNearFringe, on, 14.3, .15, "ConsumerHomeRibbonSheenBrush", ConsumerNearGlow, "ConsumerHomeRibbonNearBrush");
-        Services.ConsumerMotion.Ambient(ConsumerHaloFar, ConsumerFarShine, ConsumerFarFringe, on, 24.1, .61, "ConsumerHomeRibbonSheenBrush", ConsumerFarGlow, "ConsumerHomeRibbonFarBrush");
+        var palette=TryFindResource("ConsumerHomeRibbonSheenBrush");
+        // Ambient clones its gradient for animation and otherwise keeps an
+        // existing clock alive. Rebind once when ThemeManager supplies a new
+        // palette (e.g. winter mint -> Halloween orange), not every frame.
+        if(on && !ReferenceEquals(_consumerWavePalette,palette))
+            Waves(false);
+        _consumerWavePalette=palette;
+        Waves(on);
+        RefreshHolidayMotion(on);
+
+        void Waves(bool animate)
+        {
+            Services.ConsumerMotion.Ambient(ConsumerHaloNear, ConsumerNearShine, ConsumerNearFringe, animate, 14.3, .15, "ConsumerHomeRibbonSheenBrush", ConsumerNearGlow, "ConsumerHomeRibbonNearBrush");
+            Services.ConsumerMotion.Ambient(ConsumerHaloFar, ConsumerFarShine, ConsumerFarFringe, animate, 24.1, .61, "ConsumerHomeRibbonSheenBrush", ConsumerFarGlow, "ConsumerHomeRibbonFarBrush");
+        }
     }
+
+    private System.Windows.Controls.Grid[] HolidayArtGroups() =>
+        [ConsumerWinterArtwork,ConsumerHalloweenArtwork,ConsumerValentineArtwork,ConsumerEarthArtwork];
+
+    private void RefreshHolidayMotion(bool enabled)
+    {
+        // Only the currently visible holiday runs clocks; all clocks are
+        // removed when the shell is hidden/minimized, Off, or motion is disabled.
+        bool allowed=enabled && IsLoaded && IsVisible && WindowState!=WindowState.Minimized &&
+            SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+        var active=allowed?HolidayArtGroups().FirstOrDefault(group=>group.IsVisible):null;
+        if(ReferenceEquals(active,_animatedHoliday)) return;
+        foreach(var cleanup in _holidayMotionCleanup) cleanup();
+        _holidayMotionCleanup.Clear();
+        _animatedHoliday=active;
+        if(active is null) return;
+
+        System.Windows.Media.Animation.DoubleAnimation Motion(double from,double to,double seconds)
+        {
+            var animation=new System.Windows.Media.Animation.DoubleAnimation(from,to,TimeSpan.FromSeconds(seconds))
+            {
+                AutoReverse=true,
+                RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever,
+                EasingFunction=new System.Windows.Media.Animation.SineEase
+                {EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}
+            };
+            // Slow, small render-only motion needs no busy dispatcher timer.
+            System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(animation,30);
+            return animation;
+        }
+        void Pulse(FrameworkElement part,double amount,double seconds)
+        {
+            double opacity=part.Opacity;
+            part.BeginAnimation(OpacityProperty,Motion(opacity,Math.Max(.12,opacity-amount),seconds));
+            _holidayMotionCleanup.Add(()=>part.BeginAnimation(OpacityProperty,null));
+        }
+        void Sway(FrameworkElement part,double angle,double seconds,double pivot)
+        {
+            var original=part.RenderTransform;
+            var originalOrigin=part.RenderTransformOrigin;
+            var rotation=new System.Windows.Media.RotateTransform();
+            part.RenderTransformOrigin=new System.Windows.Point(.5,pivot);
+            part.RenderTransform=rotation;
+            rotation.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,Motion(0,angle,seconds));
+            _holidayMotionCleanup.Add(()=>
+            {
+                rotation.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,null);
+                part.RenderTransform=original;
+                part.RenderTransformOrigin=originalOrigin;
+            });
+        }
+        void Lift(FrameworkElement part,double height,double seconds)
+        {
+            var original=part.RenderTransform;
+            var translate=new System.Windows.Media.TranslateTransform();
+            part.RenderTransform=translate;
+            translate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty,Motion(0,-height,seconds));
+            _holidayMotionCleanup.Add(()=>
+            {
+                translate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty,null);
+                part.RenderTransform=original;
+            });
+        }
+        void Twinkle(FrameworkElement part,double seconds,double delay)
+        {
+            var animation=Motion(Math.Max(.18,part.Opacity*.28),part.Opacity,seconds);
+            animation.BeginTime=TimeSpan.FromSeconds(delay);
+            part.BeginAnimation(OpacityProperty,animation);
+            _holidayMotionCleanup.Add(()=>part.BeginAnimation(OpacityProperty,null));
+        }
+        var pieces=active.Children.OfType<System.Windows.Controls.Viewbox>().ToArray();
+        if(ReferenceEquals(active,ConsumerWinterArtwork))
+        {
+            // Visible, independent ornament motion: flowing lights, swaying
+            // evergreen and gently floating gifts; keep motion slow, not strobing.
+            if(pieces.ElementAtOrDefault(0) is { } garland &&
+                garland.Child is System.Windows.Controls.Canvas lights)
+            {
+                var bulbs=lights.Children.OfType<System.Windows.Shapes.Ellipse>().ToArray();
+                for(int i=0;i<bulbs.Length;i++)
+                    Twinkle(bulbs[i],1.6+(i%3)*.32,(i%7)*.14);
+            }
+            if(pieces.ElementAtOrDefault(1) is { } tree)
+            {
+                Sway(tree,3.8,2.7,.98);
+                if(tree.Child is System.Windows.Controls.Canvas branches)
+                {
+                    var ornaments=branches.Children.OfType<System.Windows.Shapes.Ellipse>().Skip(1).ToArray();
+                    for(int i=0;i<ornaments.Length;i++)
+                        Twinkle(ornaments[i],1.9+(i%3)*.28,(i%5)*.24);
+                    if(branches.Children.OfType<System.Windows.Shapes.Path>().ElementAtOrDefault(4) is { } star)
+                        Twinkle(star,1.8,0);
+                }
+            }
+            if(pieces.ElementAtOrDefault(2) is { } gifts)
+            {
+                Lift(gifts,8,2.1);
+                if(gifts.Child is System.Windows.Controls.Canvas giftArt)
+                {
+                    var sparkles=giftArt.Children.OfType<System.Windows.Shapes.Path>().LastOrDefault();
+                    if(sparkles is not null) Twinkle(sparkles,1.65,.21);
+                }
+            }
+            if(pieces.ElementAtOrDefault(3) is { } scatter && scatter.Child is System.Windows.Controls.Canvas stars){var flakes=stars.Children.OfType<System.Windows.Shapes.Shape>().ToArray(); for(int i=0;i<flakes.Length;i++){Twinkle(flakes[i],2.2+(i%4)*.35,i*.18);Lift(flakes[i],4+(i%3)*2,3.8+(i%4)*.3);}}
+        }
+        else if(ReferenceEquals(active,ConsumerHalloweenArtwork))
+        {
+            if(pieces.ElementAtOrDefault(0) is { } moon) Pulse(moon,.15,4.2);
+            if(pieces.ElementAtOrDefault(1) is { } pumpkin) Pulse(pumpkin,.10,5.3);
+            if(pieces.ElementAtOrDefault(2) is { } lantern) {Sway(lantern,-1.15,4.9,0);Pulse(lantern,.18,2.8);}
+        }
+        else if(ReferenceEquals(active,ConsumerValentineArtwork))
+        {
+            if(pieces.ElementAtOrDefault(0) is { } heart) {Pulse(heart,.15,3.8);Sway(heart,.8,5.3,.5);}
+            if(pieces.ElementAtOrDefault(1) is { } ribbon) Pulse(ribbon,.17,4.7);
+        }
+        else if(ReferenceEquals(active,ConsumerEarthArtwork))
+        {
+            if(pieces.ElementAtOrDefault(0) is { } globe) {Pulse(globe,.10,5.7);Sway(globe,.75,6.2,.5);}
+            if(pieces.ElementAtOrDefault(1) is { } leaves) Sway(leaves,-1.2,5.1,1);
+        }
+    }
+
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal void VerifyHolidayMotionForQa(string? expectedArtwork)
+    {
+        var groups=HolidayArtGroups();
+        bool canMove=_consumerLiveBackground && IsLoaded && IsVisible && WindowState!=WindowState.Minimized &&
+            SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+        var expected=canMove&&expectedArtwork is not null ? groups.Single(g=>g.Name==expectedArtwork) : null;
+        static bool HasClock(FrameworkElement part)
+        {
+            if(DependencyPropertyHelper.GetValueSource(part,OpacityProperty).IsAnimated ||
+                part.RenderTransform is System.Windows.Media.Transform {HasAnimatedProperties:true})
+                return true;
+            if(part is System.Windows.Controls.Panel panel)
+                return panel.Children.OfType<FrameworkElement>().Any(HasClock);
+            if(part is System.Windows.Controls.Viewbox {Child:FrameworkElement child}) return HasClock(child);
+            return false;
+        }
+        RefreshConsumerAtmosphere(_consumerLiveBackground);
+        if(TryFindResource("ConsumerHomeRibbonSheenBrush") is System.Windows.Media.LinearGradientBrush expectedWave &&
+            ConsumerNearShine.Stroke is System.Windows.Media.LinearGradientBrush currentWave &&
+            !expectedWave.GradientStops.Select(x=>x.Color).SequenceEqual(currentWave.GradientStops.Select(x=>x.Color)))
+            throw new InvalidOperationException("Ambient wave retained a previous holiday palette.");
+        if(!ReferenceEquals(_animatedHoliday,expected) || groups.Any(g=>HasClock(g)!=(g==expected)))
+            throw new InvalidOperationException("Holiday animation did not respect visibility/motion policy.");
+        // Merely finding an animation clock is not enough: prove that each
+        // actual illustration changes value while WPF pumps/render frames.
+        if(ReferenceEquals(expected,ConsumerWinterArtwork))
+        {
+            var art=expected!.Children.OfType<System.Windows.Controls.Viewbox>().ToArray();
+            if(art.Length<3 || art[0].Child is not System.Windows.Controls.Canvas garland ||
+                art[1].RenderTransform is not System.Windows.Media.RotateTransform tree ||
+                art[2].RenderTransform is not System.Windows.Media.TranslateTransform gifts)
+                throw new InvalidOperationException("Winter art is missing independent movement.");
+            var bulbs=garland.Children.OfType<System.Windows.Shapes.Ellipse>().ToArray();
+            double[] before=bulbs.Select(x=>x.Opacity).ToArray();
+            double angle=tree.Angle, y=gifts.Y;
+            var frame=new DispatcherFrame();
+            var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(850)};
+            timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+            if(!bulbs.Select((x,i)=>Math.Abs(x.Opacity-before[i])>.08).Any(x=>x) ||
+                Math.Abs(tree.Angle-angle)<.22 || Math.Abs(gifts.Y-y)<.65)
+                throw new InvalidOperationException("Winter art clocks did not visibly advance (garland/tree/gifts).");
+        }
+        RefreshHolidayMotion(false);
+        if(_animatedHoliday is not null || _holidayMotionCleanup.Count!=0 || groups.Any(HasClock))
+            throw new InvalidOperationException("Holiday animation clocks survived stopping motion.");
+        RefreshHolidayMotion(_consumerLiveBackground);
+    }
+#endif
 
     private void ConsumerSystemMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
-            _ = Dispatcher.InvokeAsync(() => RefreshConsumerAtmosphere(Services.ConsumerAppearance.Read().LiveBackground));
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                RefreshConsumerAtmosphere(Services.ConsumerAppearance.Read().LiveBackground);
+                if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
+                {
+                    foreach(var button in new[]{ConsumerSemanticButton,ConsumerLocalVoiceButton})
+                    {
+                    if(button.RenderTransform is System.Windows.Media.ScaleTransform scale)
+                    {
+                        scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty,null);
+                        scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty,null);
+                        scale.ScaleX=scale.ScaleY=1;
+                    }
+                    if(button.Effect is System.Windows.Media.Effects.DropShadowEffect glow)
+                    {
+                        glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,null);
+                        glow.Opacity=0;
+                    }
+                }
+                    }
+            });
     }
     private void RefreshConsumerShows()
     {
