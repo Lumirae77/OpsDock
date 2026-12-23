@@ -267,20 +267,21 @@ internal sealed class SemanticWindowBackend
 
     // Selected-root only visual click preference. Null means no input was attempted,
     // allowing the pre-existing guarded Win32 route. A dispatch attempt is terminal.
-    internal string? TryInvokeButtonAt(int x,int y,int[] expectedRootId,CancellationToken token,Func<bool> authorized)
+    internal string? TryInvokeButtonAt(int x,int y,int[] expectedRootId,CancellationToken token,Func<bool> authorized,
+        Func<string?>? renewProof=null,Func<bool>? proofCurrent=null)
     {
         if(!TryBeginOperation())return "not_dispatched:busy";
-        bool attempted=false;
+        bool attempted=false,proofAttempted=false;
         try
         {
             bool Current()=>!token.IsCancellationRequested&&authorized()&&IsCurrent();
-            if(!Current())return null;
+            if(!Current())return Refused("semantic_preflight_revoked");
             var root=AutomationElement.FromHandle(target.Identity.Handle);
             if(root is null||root.Current.ProcessId!=target.Identity.Pid||Traversal(root)==TraversalAccess.Denied||
                 expectedRootId.Length==0||!root.GetRuntimeId().AsSpan().SequenceEqual(expectedRootId)||
-                !TryWindowBounds(target.Identity.Handle,out var windowBounds))return null;
+                !TryWindowBounds(target.Identity.Handle,out var windowBounds))return Refused("semantic_root_refused");
             var point=new System.Windows.Point(x,y);
-            if(!windowBounds.Contains(point))return null;
+            if(!windowBounds.Contains(point))return Refused("semantic_point_refused");
 
             // Complete bounded RawView walk. Never select by nearest/rounded rectangle,
             // by screen hit test or by title. Any incomplete/protected/foreign tree
@@ -292,37 +293,51 @@ internal sealed class SemanticWindowBackend
             AutomationElement? candidate=null;
             int[]? candidateId=null;
             Rect candidateBounds=Rect.Empty;
-            bool Budget()=>Current()&&watch.ElapsedMilliseconds<1000&&seen.Count<MaxNodes;
+            bool budgetExceeded=false;
+            bool Budget(bool inspectNode)
+            {
+                // Enumeration only queues opaque RawView handles. Check
+                // cancellation/bounds on enumeration, full current-grant and
+                // endpoint scope on each dequeue BEFORE reading any node
+                // property, and again before/after recapture. This avoids
+                // two redundant native identity/geometry probes per node.
+                if(token.IsCancellationRequested||inspectNode&&!Current())return false;
+                if(watch.ElapsedMilliseconds<1000&&seen.Count<MaxNodes)return true;
+                budgetExceeded=true;return false;
+            }
+            string? ScanRefused()=>Refused(budgetExceeded?"semantic_scan_budget":"semantic_scan_incomplete");
             bool Children(AutomationElement parent,int depth)
             {
                 if(depth>MaxDepth)return walker.GetFirstChild(parent) is null;
                 for(var child=walker.GetFirstChild(parent);child is not null;child=walker.GetNextSibling(child))
                 {
-                    if(!Budget()||pending.Count+seen.Count>=MaxNodes)return false;
+                    if(!Budget(inspectNode:false)||pending.Count+seen.Count>=MaxNodes)return false;
                     pending.Enqueue((child,depth));
                 }
                 return true;
             }
-            if(!Children(root,1))return null;
+            if(!Children(root,1))return ScanRefused();
             while(pending.Count>0)
             {
-                if(!Budget())return null;
+                if(!Budget(inspectNode:true))return ScanRefused();
                 var (element,depth)=pending.Dequeue();
-                if(element.Current.ProcessId!=target.Identity.Pid||Traversal(element)==TraversalAccess.Denied)return null;
+                if(element.Current.ProcessId!=target.Identity.Pid)return Refused("semantic_node_refused");
+                var access=Traversal(element);
+                if(access==TraversalAccess.Denied)return Refused("semantic_node_refused");
                 int[] id=element.GetRuntimeId();
-                if(id.Length==0||id.AsSpan().SequenceEqual(expectedRootId)||!seen.Add(string.Join(",",id)))return null;
+                if(id.Length==0||id.AsSpan().SequenceEqual(expectedRootId)||!seen.Add(string.Join(",",id)))return Refused("semantic_duplicate_node");
                 if(element.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty,true) is ControlType type&&type==ControlType.Button)
                 {
                     Rect bounds=element.Current.BoundingRectangle;
                     if(bounds.Contains(point))
                     {
                         // Reject any overlapping button rather than guessing which is active.
-                        if(candidate is not null||!KnownNonPassword(element)||
+                        if(candidate is not null||access!=TraversalAccess.KnownNonPassword||
                             element.GetCurrentPropertyValue(AutomationElement.IsEnabledProperty,true) is not true||
                             element.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty,true) is not false||
                             !windowBounds.Contains(bounds)||!allowedBounds(bounds)||
                             Pattern<InvokePattern>(element,InvokePattern.Pattern) is null||
-                            !IsDescendantOfRoot(element,expectedRootId,target.Identity.Pid,token))return null;
+                            !IsDescendantOfRoot(element,expectedRootId,target.Identity.Pid,token))return Refused("semantic_candidate_refused");
                         candidate=element;candidateId=id;candidateBounds=bounds;
                     }
                 }
@@ -333,10 +348,10 @@ internal sealed class SemanticWindowBackend
                      Pattern<SelectionItemPattern>(element,SelectionItemPattern.Pattern) is not null||
                      Pattern<ValuePattern>(element,ValuePattern.Pattern) is not null||
                      Pattern<TextPattern>(element,TextPattern.Pattern) is not null))
-                    return null; // competing interactive surface, no guess
-                if(!Children(element,depth+1))return null;
+                    return Refused("semantic_competing_surface"); // competing interactive surface, no guess
+                if(!Children(element,depth+1))return ScanRefused();
             }
-            if(candidate is null||candidateId is null||!Current())return null;
+            if(candidate is null||candidateId is null||!Current())return Refused("semantic_no_candidate");
             bool Exact()
             {
                 var currentRoot=AutomationElement.FromHandle(target.Identity.Handle);
@@ -352,15 +367,37 @@ internal sealed class SemanticWindowBackend
                     currentBounds.Contains(candidateBounds)&&allowedBounds(candidateBounds)&&
                     IsDescendantOfRoot(candidate,expectedRootId,target.Identity.Pid,token);
             }
-            if(!Exact()||Pattern<InvokePattern>(candidate,InvokePattern.Pattern) is not { } invoke||!Exact()||!Current())return null;
-            // Last gate includes Stop, immutable WGC hash proof TTL and geometry.
+            if(!Exact()||Pattern<InvokePattern>(candidate,InvokePattern.Pattern) is not { } invoke)
+                return Refused("semantic_exact_refused");
+            if(renewProof is not null)
+            {
+                // Perform the complete read-only walk and first exact check before
+                // recapture. A refusal from this point is terminal, never fall back
+                // to another route or renew a second time for this witness.
+                proofAttempted=true;
+                if(renewProof() is { } refusal)return refusal;
+                if(proofCurrent is null||!proofCurrent())return "not_dispatched:frame_expired";
+            }
+            if(!Exact()||!Current())
+                return proofAttempted?"not_dispatched:scope_changed":Refused("semantic_exact_refused");
+            // Slow provider checks happened after the fresh hash: re-check TTL and
+            // the unchanged local grant once more immediately before Invoke.
+            if(proofAttempted&&proofCurrent?.Invoke()!=true)return "not_dispatched:frame_expired";
             attempted=true;
             invoke.Invoke();
             return Current()?"dispatched_unverified":"dispatched_unverified_scope_changed";
         }
         catch(Exception ex) when(IsProviderFailure(ex)||ex is NotSupportedException)
-        {return attempted?"outcome_unknown":null;}
+        {return attempted?"outcome_unknown":proofAttempted?"not_dispatched:target_unavailable":Refused("semantic_provider_refused");}
         finally{EndOperation();}
+
+        static string? Refused(string code)
+        {
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record(code);
+#endif
+            return null;
+        }
     }
 
     internal string Act(string reference, string kind, string? text, CancellationToken token,

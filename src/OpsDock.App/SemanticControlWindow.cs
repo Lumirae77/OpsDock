@@ -78,7 +78,8 @@ internal sealed class SemanticControlWindow : Window
     private string? SelectedLaunchUrl=>launchSite.SelectedIndex switch{0=>LaunchContract.Youtube,1=>LaunchContract.Yandex,_=>null};
     private string[] ScopeChoices(bool local)
     {
-        string[] choices=[T("Одно окно · элементы интерфейса","One window · UI controls"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
+        string[] choices=[local?T("Одно окно · элементы интерфейса","One window · UI controls"):
+            T("Одно окно · элементы интерфейса (без изображения)","One window · UI controls (no image)"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
         if(local)return choices;
         string[] remote=ActiveWebOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
             [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно · только изображение","One window · view only"),T("Одно окно · изображение и клики","One window · image + actions")];
@@ -105,9 +106,8 @@ internal sealed class SemanticControlWindow : Window
     private readonly W.TextBlock scopeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.Button refresh, start, arm, stop, observe, execute, copy, copyConfig;
     private readonly W.Border connectionCard, scopeSurface;
-    private readonly W.StackPanel webSetup=new();
-    private readonly W.StackPanel webSettings=new();
-    private W.Expander? webHelp;
+    private readonly W.WrapPanel webBindingActions=new(){Margin=new(0,0,0,4)};
+    private bool? bindingActionsCompact;
     private W.TextBlock? connectionTitle, setupHint;
     private readonly Uri? webOrigin=ReadWebOrigin();
     private PersistentDeviceBinding? webDevice;
@@ -124,7 +124,7 @@ internal sealed class SemanticControlWindow : Window
     {
         if(webOrigin is null || linkDevice is null || unlinkDevice is null || deviceStatus is null)return;
         bool linked=webDevice is { } binding&&PersistentDeviceClient.Valid(binding,webOrigin);
-    linkDevice.IsEnabled=!exists;
+        linkDevice.IsEnabled=!exists;
         unlinkDevice.IsEnabled=!exists&&linkStop is null&&linked;
         deviceStatus.Text=linked?T("Компьютер привязан","Computer linked"):T("Компьютер не привязан","Computer not linked");
     }
@@ -278,14 +278,15 @@ internal sealed class SemanticControlWindow : Window
             deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webConnection.Children.Add(deviceStatus);
             linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>LinkWebDeviceAsync(origin));
             unlinkDevice=Button(T("Отвязать","Unlink"),"SemanticUnlinkDevice",()=>UnlinkWebDeviceAsync(origin));
-            linkDevice.ClearValue(StyleProperty);linkDevice.MinHeight=44;linkDevice.Margin=new Thickness(0,6,0,6);
-            webConnection.Children.Add(webSetup);
+            linkDevice.Margin=new Thickness(0,4,8,4);
+            unlinkDevice.Margin=new Thickness(0,4,8,4);unlinkDevice.MinHeight=30;unlinkDevice.Padding=new Thickness(8,4,8,4);
+            // Direct actions stay beside the connection status; no extra settings panel.
+            webBindingActions.Children.Add(linkDevice);webBindingActions.Children.Add(unlinkDevice);
+            webConnection.Children.Add(webBindingActions);
             var pluginHelp=new W.TextBlock{Text=T("Добавь OpsDock в плагины ChatGPT один раз, если ещё не добавил. Codex запускать не нужно.", "Add OpsDock to your ChatGPT plugins once, if you have not done so. No need to launch Codex."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
             pluginHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
             webConnection.Children.Add(pluginHelp);
             webConnection.Children.Add(add);
-            webSettings.Children.Add(unlinkDevice);
-            
         }
         webConnection.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
@@ -313,12 +314,6 @@ internal sealed class SemanticControlWindow : Window
             if(verificationUri is not null)System.Windows.Clipboard.SetText(verificationUri.AbsoluteUri);
             return Task.CompletedTask;});
         browserPanel.Children.Add(Row(reopen,copyAddress));webConnection.Children.Add(browserPanel);
-        if(webOrigin is not null)
-        {
-            webHelp=new W.Expander{Header=T("Управление привязкой","Manage connection"),Content=webSettings,IsExpanded=false,Margin=new(0,6,0,0)};
-            webHelp.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
-            webConnection.Children.Add(webHelp);
-        }
         copy = Button(T("Скопировать команду Codex", "Copy Codex terminal command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
         copyConfig=Button(T("Скопировать JSON локального MCP","Copy local MCP JSON"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
         copy.ToolTip=T("Выполни команду в терминале один раз, чтобы добавить локальный сервер OpsDock в Codex.","Run once in a terminal to add the local OpsDock server to Codex.");
@@ -876,11 +871,13 @@ internal sealed class SemanticControlWindow : Window
             linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
             for(int i=0;i<50&&pairingCodePanel.Visibility!=Visibility.Visible;i++)await Task.Delay(50);
             if(starts!=1||opens!=1||pairingCode.Text!="ABCDE-FGHJK"||pairingAddress.Text!=new Uri(webOrigin,"/pair").AbsoluteUri||
-                browserPanel.Visibility!=Visibility.Visible||scopeSurface.Visibility!=Visibility.Collapsed)
+                browserPanel.Visibility!=Visibility.Visible||scopeSurface.Visibility!=Visibility.Collapsed||
+                !Equals(linkDevice.Content,T("Отменить","Cancel"))||!linkDevice.IsEnabled)
                 throw new InvalidOperationException($"Link CTA regression: starts={starts}, opens={opens}, code visible={pairingCodePanel.Visibility}, scope={scopeSurface.Visibility}.");
             linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
             for(int i=0;i<50&&linkStop is not null;i++)await Task.Delay(50);
-            if(linkStop is not null||cancels!=1||pairingCode.Text.Length!=0||browserPanel.Visibility!=Visibility.Collapsed)
+            if(linkStop is not null||cancels!=1||pairingCode.Text.Length!=0||browserPanel.Visibility!=Visibility.Collapsed||
+                !Equals(linkDevice.Content,T("Подключить ChatGPT","Connect ChatGPT")))
                 throw new InvalidOperationException("Link CTA cancellation failed.");
             fail=true;
             linkDevice.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent,linkDevice));
@@ -976,14 +973,29 @@ internal sealed class SemanticControlWindow : Window
         SemanticSessionOverlay.VerifyCompactUiForQa();
         if(webOrigin is not null && !LocalMode)
         {
+            if(linkDevice is null||unlinkDevice is null)
+                throw new InvalidOperationException("Binding actions are missing.");
             ApplyDisclosure(false,false);
             CaptureDisclosureForQa("unlinked");
-            if(scopeSurface.Visibility!=Visibility.Collapsed||linkDevice?.Parent!=webSetup||webHelp?.IsExpanded!=false)
+            if(scopeSurface.Visibility!=Visibility.Collapsed||linkDevice.Parent!=webBindingActions||
+               unlinkDevice.Parent!=webBindingActions||unlinkDevice.Visibility!=Visibility.Collapsed||
+               !Equals(linkDevice.Content,T("Подключить ChatGPT","Connect ChatGPT"))||linkDevice.MinHeight!=44)
                 throw new InvalidOperationException("Unlinked web setup must show one main connect action.");
             ApplyDisclosure(true,false);
             CaptureDisclosureForQa("linked");
-            if(scopeSurface.Visibility!=Visibility.Visible||linkDevice?.Parent!=webSettings||arm.Visibility!=Visibility.Visible)
-                throw new InvalidOperationException("Linked web setup must show scope with one main arm, and put relink into help.");
+            if(scopeSurface.Visibility!=Visibility.Visible||linkDevice.Parent!=webBindingActions||
+               unlinkDevice.Parent!=webBindingActions||unlinkDevice.Visibility!=Visibility.Visible||
+               !Equals(linkDevice.Content,T("Привязать заново","Relink"))||linkDevice.MinHeight!=30||unlinkDevice.MinHeight!=30||
+               linkDevice.ToolTip is not string relinkHint||string.IsNullOrWhiteSpace(relinkHint)||
+               unlinkDevice.ToolTip is not string unlinkHint||string.IsNullOrWhiteSpace(unlinkHint)||
+               arm.Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("Linked web setup must show two compact binding actions and one main arm.");
+            if(!Equals(scopeMode.Items[0],T("Одно окно · элементы интерфейса (без изображения)","One window · UI controls (no image)"))||
+               !Equals(scopeMode.Items[6],T("Одно окно · изображение и клики","One window · image + actions")))
+                throw new InvalidOperationException("Semantic and visual coordinate scopes must have distinct labels.");
+            RefreshDeviceUi(true);
+            if(linkDevice.IsEnabled||unlinkDevice.IsEnabled)
+                throw new InvalidOperationException("Binding actions must remain disabled while a session exists.");
             ApplyDisclosure(false,true);
             if(scopeSurface.Visibility!=Visibility.Visible)
                 throw new InvalidOperationException("Disclosure hid the active session and Stop.");
@@ -1209,16 +1221,26 @@ internal sealed class SemanticControlWindow : Window
         bool setupOnly=!LocalMode&&!(UseWebConnection?linked:LocalMcpReady)&&!fixtureQaRunning&&!exists;
         // Presentation only; existing authorization and Start guards are unchanged.
         scopeSurface.Visibility=setupOnly?Visibility.Collapsed:Visibility.Visible; MinHeight=setupOnly?330:470;
-        if(webOrigin is null||linkDevice is null||webHelp is null)return;
+        if(webOrigin is null||linkDevice is null||unlinkDevice is null)return;
         if(connectionTitle is not null)connectionTitle.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
         if(deviceStatus is not null)deviceStatus.Text=linked?T("Компьютер подключён","Computer connected"):T("Компьютер не подключён","Computer not connected");
         if(setupHint is not null)setupHint.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
-        if(linkDevice.Parent is W.Panel parent && parent!=(linked?webSettings:webSetup))
-            parent.Children.Remove(linkDevice);
-        var target=linked?webSettings:webSetup;
-        if(linkDevice.Parent is null)target.Children.Insert(0,linkDevice);
+        // Use a large connect action only for first setup. The small pair of
+        // management buttons stays in the same row and never jumps on refresh.
+        if(bindingActionsCompact!=linked)
+        {
+            bindingActionsCompact=linked;
+            linkDevice.MinHeight=linked?30:44;
+            linkDevice.MinWidth=linked?0:180;
+            linkDevice.Padding=linked?new Thickness(8,4,8,4):new Thickness(14,8,14,8);
+            if(linked)linkDevice.SetResourceReference(StyleProperty,"QuietButtonStyle");
+            else linkDevice.ClearValue(StyleProperty);
+        }
         linkDevice.Content=linkStop is not null?T("Отменить","Cancel"):linked?T("Привязать заново","Relink"):T("Подключить ChatGPT","Connect ChatGPT");
-        // Pairing progress and its copyable code stay outside collapsed help.
+        linkDevice.ToolTip=linkStop is not null?T("Отменить текущую операцию привязки.","Cancel the current connection operation."):
+            linked?T("Заново привязать компьютер через браузер. Управление не запустится автоматически.","Link this computer again in the browser. Control will not start automatically."):
+            T("Один раз привяжи этот компьютер к аккаунту в браузере. Само управление не запускается.","Link this computer to your account once in the browser. Control does not start.");
+        // Pairing progress and its copyable code remain directly visible.
         // Never hide the main Stop/session panel, even if a link becomes invalid.
         unlinkDevice!.Visibility=linked?Visibility.Visible:Visibility.Collapsed;
     }
@@ -1489,7 +1511,7 @@ internal sealed class SemanticControlWindow : Window
                 try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
                 throw;
             }
-            pairing.Text=T("Готово. Выбери окна. Если плагин ещё не добавлен, открой «Подключение и помощь».","Done. Select windows. If the plugin is not installed yet, open Connection and help.");
+            pairing.Text=T("Готово. Выбери окна. Если плагин ещё не добавлен, скопируй адрес для ChatGPT.","Done. Select windows. If the plugin is not installed yet, copy the ChatGPT address.");
         }
         catch(OperationCanceledException){if(!closed)pairing.Text=stopLink.IsCancellationRequested?
             T("Подключение отменено.","Link cancelled."):

@@ -32,7 +32,8 @@ internal static class ScopedCoordinateInput
     }
     private const uint Move=0x200,Down=0x201,Up=0x202,Double=0x203,Wheel=0x20a,CancelMode=0x1f;
     internal static string Run(Witness witness,Request request,IEndpoint endpoint,Func<bool> frameCurrent,
-        Func<bool> grantCurrent,CancellationToken cancel,Func<Point,Func<bool>,string?>? semanticClick=null)
+        Func<bool> grantCurrent,CancellationToken cancel,Func<Point,Func<bool>,string?>? semanticClick=null,
+        Func<string?>? renewProof=null)
     {
         // Every attempt consumes one local witness. No stale/replay path.
         if(!witness.Take()||request.FrameId!=witness.Id||!witness.Contains(request.Start)||
@@ -42,14 +43,16 @@ internal static class ScopedCoordinateInput
         if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
         if(request.Kind==Kind.Scroll?(request.Wheel is < -3 or > 3 or 0):request.Wheel!=0)return "not_dispatched:invalid_request";
         if(request.Kind==Kind.Drag&&(!witness.Contains(request.End)||request.End==request.Start))return "not_dispatched:invalid_request";
-        if(!frameCurrent())return "not_dispatched:frame_expired";
+        if(renewProof is null&&!frameCurrent())return "not_dispatched:frame_expired";
+        // A production recapture is intentionally deferred until after read-only preflight.
+        // Legacy test callers with no renewal retain their original initial proof gate.
         // The optional selected-root semantic route is considered only for Click.
         // Null explicitly means no dispatch attempt; any other receipt is terminal.
         // Never retry using native messages after a provider call or uncertain error.
         if(request.Kind==Kind.Click&&semanticClick is not null)
         {
             string? semantic;
-            try { semantic=semanticClick(request.Start,()=>Gate()&&frameCurrent()); }
+            try { semantic=semanticClick(request.Start,()=>Gate()&&(renewProof is not null||frameCurrent())); }
             catch(Exception) {
 #if OPSDOCK_CONSUMER_VALIDATION
                 CoordinateQaTrace.Record("semantic_route_exception");
@@ -62,7 +65,7 @@ internal static class ScopedCoordinateInput
             if(semantic is not null)return semantic;
             if(cancel.IsCancellationRequested||!grantCurrent())return "not_dispatched:access_revoked";
             if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
-            if(!frameCurrent())return "not_dispatched:frame_expired";
+            if(!witness.Fresh||renewProof is null&&!frameCurrent())return "not_dispatched:frame_expired";
         }
 #if OPSDOCK_CONSUMER_VALIDATION
         CoordinateQaTrace.Record("legacy_route");
@@ -102,6 +105,18 @@ internal static class ScopedCoordinateInput
             planned.Add((step.Point,exact,new(step.Msg,step.W,packed)));
         }
         if(!Gate())return "not_dispatched:scope_changed";
+        // Preflight routes and packing may be slow. Only now reacquire the exact
+        // original WGC hash, then re-resolve the first endpoint before dispatch.
+        if(renewProof is not null)
+        {
+            string? refusal;
+            try { refusal=renewProof(); }
+            catch(OperationCanceledException) { return "not_dispatched:access_revoked"; }
+            catch(Exception) { return "not_dispatched:target_unavailable"; }
+            if(refusal is not null)return refusal;
+            if(cancel.IsCancellationRequested||!grantCurrent())return "not_dispatched:access_revoked";
+            if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
+        }
         if(!frameCurrent())return "not_dispatched:frame_expired";
         bool started=false,pressed=false,cancelled=false;
         string Abort(string reason)

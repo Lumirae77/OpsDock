@@ -30,4 +30,41 @@ endpoint=new Fake();w=New();bool proofLive=true;
 Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>proofLive,()=>true,default,(p,current)=>{proofLive=false;return null;})=="not_dispatched:frame_expired"&&endpoint.Deliveries==0,"semantic lookup expiry prevents fallback");
 endpoint=new Fake();w=New();
 Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>true,()=>true,default,(p,current)=>throw new InvalidOperationException("fixture"))=="outcome_unknown"&&endpoint.Deliveries==0,"semantic exception never retries");
+// Production stage renewal: preflight may run before proof acquisition, but
+// no message can reach the endpoint until one exact recapture and final resolve.
+endpoint=new Fake();w=New();proofLive=false;int refreshes=0;
+string? Renew(){refreshes++;proofLive=true;return null;}
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>proofLive,()=>true,default,(p,current)=>{
+    if(!current())throw new Exception("preflight wrongly requires a final proof");
+    return null;
+},()=>{if(endpoint.Resolves!=3)throw new Exception("proof not deferred until preflight");return Renew();})
+    =="dispatched_unverified"&&endpoint.Deliveries==2&&refreshes==1,
+    "slow preflight is not required to fit the 2s recapture proof window");
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>true,()=>true,default,null,Renew)
+    =="not_dispatched:invalid_request"&&refreshes==1&&endpoint.Deliveries==2,"renewed witness replay denied");
+endpoint=new Fake();w=New();refreshes=0;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>false,()=>true,default,null,()=>{
+    refreshes++;return "not_dispatched:frame_changed";
+})=="not_dispatched:frame_changed"&&endpoint.Deliveries==0&&refreshes==1,"changed exact recapture refuses without dispatch");
+endpoint=new Fake();w=New();refreshes=0;grant=true;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>true,()=>grant,default,null,()=>{
+    refreshes++;grant=false;return null;
+})=="not_dispatched:access_revoked"&&endpoint.Deliveries==0&&refreshes==1,"Stop during recapture denies dispatch");
+endpoint=new Fake();w=New();refreshes=0;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>endpoint.Resolves<4,()=>true,default,null,()=>{
+    refreshes++;return null;
+})=="not_dispatched:frame_expired"&&endpoint.Deliveries==0&&refreshes==1,"new proof still expires during final resolve");
+endpoint=new Fake();w=New();refreshes=0;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>false,()=>true,default,(p,current)=>{
+    refreshes++;return "not_dispatched:frame_changed";
+},()=>{refreshes++;return null;})=="not_dispatched:frame_changed"&&endpoint.Deliveries==0&&refreshes==1,
+    "terminal semantic recapture refusal cannot fall back");
+endpoint=new Fake();w=New();refreshes=0;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>true,()=>true,default,null,()=>{
+    refreshes++;throw new InvalidOperationException("fixture");
+})=="not_dispatched:target_unavailable"&&endpoint.Deliveries==0&&refreshes==1,"recapture exceptions are known pre-dispatch refusals");
+endpoint=new Fake();w=new Witness(Guid.NewGuid(),20,20,Stopwatch.GetTimestamp()-16*Stopwatch.Frequency);refreshes=0;
+Check(Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,()=>true,()=>true,default,null,()=>{
+    refreshes++;return null;
+})=="not_dispatched:frame_expired"&&endpoint.Deliveries==0&&refreshes==0,"original 15s witness cannot be renewed");
 class Fake : IEndpoint { public int Resolves,Deliveries,Cancels;public bool Fail,Blocked; public bool IsCurrent()=>true; public Route? Resolve(Point p){Resolves++;return Blocked?null:new("id",(nint)1,p,p,true,"uia");} public bool Deliver(Route r,Message m){Deliveries++;return !Fail;} public bool Cancel(Route r){Cancels++;return true;} }

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Windows.Automation;
+using System.Windows.Threading;
 using OpsDock.ScreenView.Capture;
 
 namespace OpsDock.App;
@@ -75,30 +76,90 @@ internal static class BackgroundCoordinateBackend
         if(request.Kind==ScopedCoordinateInput.Kind.Drag&&(!TryMap(request.ToX,request.ToY,witness.Width,witness.Height,witness.SourceWidth,witness.SourceHeight,out end)||end==start))return "not_dispatched:invalid_request";
         bool Current()=>!token.IsCancellationRequested&&witness.Fresh&&authorized()&&witness.Anchor.Current();
         bool nativeStarted=false;
+        // Capture belongs to the caller's WPF dispatcher. The native worker may
+        // wait on an async dispatcher operation; the owner awaits the worker
+        // asynchronously. Never block the owner or create a new dispatcher.
+        var owner=Dispatcher.FromThread(Thread.CurrentThread);
+        if(owner is null||owner.HasShutdownStarted||owner.HasShutdownFinished)return "not_dispatched:target_unavailable";
+        long proofAt=0;
+        string? Invalidity()
+        {
+            if(token.IsCancellationRequested||!authorized())return "not_dispatched:access_revoked";
+            if(!witness.Fresh)
+            {
+#if OPSDOCK_CONSUMER_VALIDATION
+                CoordinateQaTrace.Record("witness_expired");
+#endif
+                return "not_dispatched:frame_expired";
+            }
+            return witness.Anchor.Current()?null:"not_dispatched:scope_changed";
+        }
+        bool FrameCurrent()
+        {
+            if(Invalidity() is not null)return false;
+            long proof=Interlocked.Read(ref proofAt);
+            if(proof!=0&&Stopwatch.GetElapsedTime(proof)<TimeSpan.FromSeconds(2))return true;
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record("recapture_proof_expired");
+#endif
+            return false;
+        }
+        async Task<string?> RecaptureAsync()
+        {
+            Interlocked.Exchange(ref proofAt,0);
+            if(Invalidity() is { } invalid)return invalid;
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record("recapture_proof_begin");
+#endif
+            // Only exact selected WGC pixels from original immutable witness.
+            // No cached/remote PNG and no change of the original 15s lifetime.
+            using var capture=BoundWindowCapture.OpenAfterConsent(witness.Anchor.Target.Identity,Current,preferNativePacing:false);
+            var sample=await capture.PollAsync(token);
+            long sampledAt=Stopwatch.GetTimestamp();
+            if(sample.Pixels is not { } pixels)return "not_dispatched:target_unavailable";
+            try
+            {
+                if(Invalidity() is { } revoked)return revoked;
+                if(pixels.Width!=witness.SourceWidth||pixels.Height!=witness.SourceHeight||
+                    pixels.Bgra.LongLength!=(long)pixels.Width*pixels.Height*4||
+                    Convert.ToHexString(SHA256.HashData(pixels.Bgra))!=witness.Sha)
+                {
+#if OPSDOCK_CONSUMER_VALIDATION
+                    CoordinateQaTrace.Record("recapture_proof_changed");
+#endif
+                    return "not_dispatched:frame_changed";
+                }
+                if(Invalidity() is { } changed)return changed;
+                Interlocked.Exchange(ref proofAt,sampledAt);
+#if OPSDOCK_CONSUMER_VALIDATION
+                CoordinateQaTrace.Record("recapture_proof_same");
+#endif
+                return null;
+            }
+            finally{CryptographicOperations.ZeroMemory(pixels.Bgra);}
+        }
+        int proofRequested=0;
+        string? RenewProof()
+        {
+            // At most one recapture per consumed witness. A semantic attempt
+            // that reached this boundary is terminal even if final identity fails.
+            if(Interlocked.Exchange(ref proofRequested,1)!=0)return "not_dispatched:invalid_request";
+            if(Invalidity() is { } invalid)return invalid;
+            // Defensive guard against someone passing an inline owner-thread runner.
+            if(owner.CheckAccess()||owner.HasShutdownStarted||owner.HasShutdownFinished)return "not_dispatched:target_unavailable";
+            try
+            {
+                Func<Task<string?>> renew=RecaptureAsync;
+                return owner.InvokeAsync(renew,DispatcherPriority.Normal,token)
+                    .Task.Unwrap().WaitAsync(token).GetAwaiter().GetResult();
+            }
+            catch(OperationCanceledException){return "not_dispatched:access_revoked";}
+            catch(Exception ex) when(ex is ElementNotAvailableException or COMException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.IO.IOException or ExternalException or System.ComponentModel.Win32Exception)
+            {return Invalidity()??"not_dispatched:target_unavailable";}
+        }
         try
         {
-            // MUST be opened on the same local UI capture pipeline used for frames.
-            // Never replace with CopyFromScreen or a cached/remote PNG.
-            if(!Current())return !witness.Fresh?"not_dispatched:frame_expired":"not_dispatched:scope_changed";
-            using(var capture=BoundWindowCapture.OpenAfterConsent(witness.Anchor.Target.Identity,Current,preferNativePacing:false))
-            {
-                var sample=await capture.PollAsync(token);
-                if(sample.Pixels is not { } pixels)return "not_dispatched:target_unavailable";
-                try
-                {
-                    if(!Current())return !witness.Fresh?"not_dispatched:frame_expired":"not_dispatched:scope_changed";
-                    if(pixels.Width!=witness.SourceWidth||pixels.Height!=witness.SourceHeight||
-                        pixels.Bgra.LongLength!=(long)pixels.Width*pixels.Height*4||
-                        Convert.ToHexString(SHA256.HashData(pixels.Bgra))!=witness.Sha)return "not_dispatched:frame_changed";
-                }
-                finally{CryptographicOperations.ZeroMemory(pixels.Bgra);}
-            }
-            // Frame hash proves the same visual state immediately before planning.
-            // Every message also rechecks exact geometry, UIA runtime IDs, scope,
-            // current local grant and cancellation; no new capture mid-click/drag.
-            long proofAt=Stopwatch.GetTimestamp();
-            bool FrameCurrent()=>Current()&&Stopwatch.GetElapsedTime(proofAt)<TimeSpan.FromSeconds(2);
-            if(!FrameCurrent())return "not_dispatched:frame_expired";
+            if(Invalidity() is { } invalid)return invalid;
             var nativeRequest=new ScopedCoordinateInput.Request(witness.Id,request.Kind,start,end,request.Wheel);
             nativeStarted=true;
             return await runNative(()=>ScopedCoordinateInput.Run(witness.DispatchWitness,nativeRequest,witness.Anchor.Endpoint,
@@ -106,8 +167,8 @@ internal static class BackgroundCoordinateBackend
                 {
                     if(witness.Anchor.Endpoint.SemanticPoint(point) is not { } screen)return null;
                     var backend=new SemanticWindowBackend(witness.Anchor.Target);
-                    return backend.TryInvokeButtonAt(screen.X,screen.Y,witness.Anchor.RootId,token,gate);
-                })).WaitAsync(token);
+                    return backend.TryInvokeButtonAt(screen.X,screen.Y,witness.Anchor.RootId,token,gate,RenewProof,FrameCurrent);
+                },RenewProof)).WaitAsync(token);
         }
         catch(Exception ex) when(ex is OperationCanceledException or ElementNotAvailableException or COMException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.IO.IOException or ExternalException or System.ComponentModel.Win32Exception)
         {return nativeStarted?"outcome_unknown":"not_dispatched:target_unavailable";}

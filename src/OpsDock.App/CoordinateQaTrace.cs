@@ -13,6 +13,11 @@ internal static class CoordinateQaTrace
     {
         if(code is not ("coordinate_start" or "coordinate_catch" or "coordinate_revoking" or
             "semantic_route_denied" or "semantic_route_terminal" or "semantic_route_exception" or "legacy_route" or
+            "witness_expired" or "recapture_proof_expired" or "recapture_proof_begin" or "recapture_proof_same" or "recapture_proof_changed" or
+            "semantic_preflight_revoked" or "semantic_root_refused" or "semantic_point_refused" or
+            "semantic_scan_budget" or "semantic_scan_incomplete" or "semantic_node_refused" or "semantic_duplicate_node" or
+            "semantic_candidate_refused" or "semantic_competing_surface" or "semantic_no_candidate" or "semantic_exact_refused" or
+            "semantic_provider_refused" or
             "not_dispatched:frame_expired" or "not_dispatched:frame_changed" or "not_dispatched:scope_changed" or
             "not_dispatched:target_unavailable" or "not_dispatched:input_blocked" or "not_dispatched:access_revoked" or
             "not_dispatched:busy" or "not_dispatched:invalid_request" or "not_dispatched:unsupported_gesture" or

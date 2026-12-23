@@ -144,7 +144,12 @@ internal static class Program
             if(witness is null)throw new InvalidOperationException("fixture witness not created");
             if(!GetCursorPos(out var cursor))throw new InvalidOperationException("cursor position unavailable");
             var request=new BackgroundCoordinateRequest(witness.Id,ScopedCoordinateInput.Kind.Click,x-box.Left,y-box.Top,0,0,0);
-            string result=await BackgroundCoordinateBackend.DispatchAsync(witness,request,()=>authorized,ct,work=>Task.Run(work,ct));
+            // Force a native scheduler delay longer than the old 2s proof.
+            // V11 captured before queuing work and failed without dispatch.
+            // V12 replans before exactly one original-hash recapture on this WPF
+            // dispatcher. The original 15s witness is NOT extended.
+            string result=await BackgroundCoordinateBackend.DispatchAsync(witness,request,()=>authorized,ct,
+                work=>Task.Run(async()=>{await Task.Delay(2300,ct);return work();},ct));
             if(result!="dispatched_unverified")throw new InvalidOperationException("fixture dispatch: "+result);
             for(int i=0;i<30&&!File.Exists(path);i++)await Task.Delay(100,ct);
             if(!File.Exists(path)||File.ReadAllText(path)!="1")throw new InvalidOperationException("exact synthetic click count not one");
@@ -152,7 +157,7 @@ internal static class Program
             authorized=false;
             if(await BackgroundCoordinateBackend.DispatchAsync(witness,request,()=>authorized,ct,work=>Task.Run(work,ct))!="not_dispatched:invalid_request")
                 throw new InvalidOperationException("used witness was not rejected");
-            Console.WriteLine("PASS actual selected synthetic WGC frame + covered Button Invoke count one; physical cursor unchanged; replay rejected");
+            Console.WriteLine("PASS delayed native worker (>2s) + fresh exact selected synthetic WGC proof + covered Button Invoke count one; physical cursor unchanged; replay rejected");
         }
         finally
         {
