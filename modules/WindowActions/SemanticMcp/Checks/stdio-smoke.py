@@ -39,7 +39,7 @@ responses = [json.loads(line) for line in p.stdout.decode("utf-8").splitlines()]
 assert [r["id"] for r in responses] == [1,"tools",2,3,4,5,None], responses
 assert responses[0]["result"]["protocolVersion"] == "2025-11-25"
 assert [s["name"] for s in responses[1]["result"]["tools"]] == [
-    "semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_write_empty_editor","semantic_report","semantic_stop"]
+    "semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_write_empty_editor","semantic_report","semantic_open_app","semantic_open_url","semantic_stop"]
 assert responses[3]["error"]["code"] == -32602
 assert responses[4]["result"]["isError"]
 assert json.loads(responses[4]["result"]["content"][0]["text"])["status"] == "app_offline"
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
         capture_output=True,timeout=30)
     assert before_app.returncode == 0 and not before_app.stderr
     configured = [json.loads(line) for line in before_app.stdout.decode().splitlines()]
-    assert len(configured[1]["result"]["tools"]) == 9
+    assert len(configured[1]["result"]["tools"]) == 11
     assert json.loads(configured[4]["result"]["content"][0]["text"])["status"] == "app_offline"
     assert subprocess.run(command+["--config",str(Path(tmp)/"missing"/"semantic-connection.json")],
         input=b"",capture_output=True,timeout=10).returncode == 2

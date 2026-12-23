@@ -36,6 +36,10 @@
       "destination": "/api/relay?route=%2Fdevice%2Farm"
     },
     {
+      "source": "/device/arm-app",
+      "destination": "/api/relay?route=%2Fdevice%2Farm-app"
+    },
+    {
       "source": "/device/arm-launch",
       "destination": "/api/relay?route=%2Fdevice%2Farm-launch"
     },

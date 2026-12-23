@@ -67,6 +67,11 @@ Check(MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code.Replace("\n","\r\n
 Check(!MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code.TrimEnd()),"final newline not ignored");
 Check(!MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code+"x"),"extra contents not ignored");
 Check(!MultilineTextPolicy.VerifyReceipt(code,()=>false,n=>throw new Exception("stale readback")),"no readback after revoked");
+var appOpaque=new string('b',64);
+Check(SemanticRequest.Parse(JsonSerializer.Serialize(new{op="open_app",app_id=appOpaque}))?.AppId==appOpaque,"typed app id");
+Check(SemanticRequest.Parse(JsonSerializer.Serialize(new{op="open_app",app_id=appOpaque,path="cmd.exe"})) is null,"app arbitrary path rejected");
+Check(SemanticRequest.Parse(JsonSerializer.Serialize(new{op="status",app_id=appOpaque})) is null,"app id forbidden on status");
+Check(SemanticRequest.Parse(JsonSerializer.Serialize(new{op="open_app",app_id="bad"})) is null,"app malformed id rejected");
 async Task<string?> Read(string a, int max=32) =>
     await SemanticPipeEndpoint.ReadLineAsync(new MemoryStream(Encoding.UTF8.GetBytes(a)),max,CancellationToken.None);
 Check(await Read("abc\n") == "abc","wire line");

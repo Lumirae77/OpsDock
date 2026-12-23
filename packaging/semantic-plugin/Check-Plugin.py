@@ -24,7 +24,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.read("server/OpsDock.SemanticMcp.exe")[:2] == b"MZ"
     skill = z.read("skills/opsdock-control/SKILL.md").decode("utf-8")
     assert skill.startswith("---\nname: opsdock-control\n")
-    for term in ("semantic_status", "semantic_start", "semantic_report", "semantic_observe", "semantic_action", "semantic_frame", "semantic_stop", "semantic_open_url"):
+    for term in ("semantic_status", "semantic_start", "semantic_report", "semantic_observe", "semantic_action", "semantic_frame", "semantic_stop", "semantic_open_url", "semantic_open_app"):
         assert term in skill
     assert "Never report passwords" in skill
 print("Plugin ZIP: four entries, metadata, local stdio and skill verified.")

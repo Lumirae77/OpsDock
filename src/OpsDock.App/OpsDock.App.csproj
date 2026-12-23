@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><ProjectReference Include="../../modules/WindowActions/AppLaunchPrototype/Picker/AppLaunch.Picker.csproj"/></ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\modules\ScreenView\Capture\Capture.csproj" />

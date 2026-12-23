@@ -1,3 +1,6 @@
+using OpsDock.AppLaunchPrototype;
+using OpsDock.AppLaunchPrototype.Windows;
+using OpsDock.AppLaunchPrototype.Picker;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Windows;
@@ -48,7 +51,20 @@ internal sealed class SemanticControlWindow : Window
         internal bool Current=>!Stop.IsCancellationRequested&&Grant.Status(Caller).State!="idle";
     }
     private LaunchShare? launchShare;
-    private bool SessionExists=>share is not null||launchShare is not null;
+    private sealed class AppShare(AppLaunchSession session,long epoch)
+    {
+        internal readonly CancellationTokenSource Stop=new();
+        internal readonly AppLaunchSession Session=session;
+        internal readonly long Epoch=epoch;
+        internal volatile bool Ready;
+        internal bool Current=>!Stop.IsCancellationRequested&&Session.LocalStatus().State!="idle";
+    }
+    private AppShare? appShare;
+    private readonly WindowsStartAppCatalog appCatalog=new();
+    private AppLaunchPicker? appPicker;
+    // Browser app-launch remains opt-in until separate v10 relay/SQL is reviewed.
+    private bool AppModeAvailable=>webOrigin is null||Environment.GetEnvironmentVariable("OPSDOCK_APP_LAUNCH_ENABLED")=="true";
+    private bool SessionExists=>share is not null||launchShare is not null||appShare is not null;
     private readonly W.ComboBox launchSite=new(){MinHeight=36,Visibility=Visibility.Collapsed,SelectedIndex=-1,Margin=new(0,7,0,4)};
 #if OPSDOCK_CONSUMER_VALIDATION
     private IUriLauncher? qaUriLauncher;
@@ -57,8 +73,10 @@ internal sealed class SemanticControlWindow : Window
     private string[] ScopeChoices(bool local)
     {
         string[] choices=[T("Одно окно","One window"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
-        return local?choices:webOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
+        if(local)return choices;
+        string[] remote=webOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
             [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно + показ","One window + sharing"),T("Одно окно + показ и действия по изображению","One window + sharing and image actions")];
+        return AppModeAvailable?[..remote,T("Открыть приложение один раз","Open one app once")]:remote;
     }
     private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 148 };
     private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 130 };
@@ -130,7 +148,7 @@ internal sealed class SemanticControlWindow : Window
     private bool hiddenForOverlay,fixtureQaRunning;
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
-    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => "visual", 6 => "coordinate", _ => "window" };
+    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => webOrigin is null ? "app-launch" : "visual", 6 => "coordinate", 7 => "app-launch", _ => "window" };
     private bool closed;
     private bool scanningWindows;
     private static int nativeOperation;
@@ -183,6 +201,8 @@ internal sealed class SemanticControlWindow : Window
         AutomationProperties.SetAutomationId(launchSite,"SemanticLaunchSite");
         launchSite.ToolTip=T("Только выбранный сайт, только один запуск. Никаких окон или экрана.","Only the selected website, one launch. No window or screen access.");
         scopeCard.Children.Add(launchSite);
+        appPicker=new AppLaunchPicker(appCatalog,PrepareAppAsync,()=>Revoke(T("Разрешение запуска приложения отозвано.","App launch permission revoked."))){Visibility=Visibility.Collapsed};
+        scopeCard.Children.Add(appPicker);
         scopeCard.Children.Add(scopeHint);
         scopeCard.Children.Add(selection);
         scopeCard.Children.Add(status);
@@ -342,6 +362,8 @@ internal sealed class SemanticControlWindow : Window
                 Revoke(T("Целевое окно недоступно. Доступ отозван.", "Target unavailable. Access revoked."));
             else if(launchShare is { } launch&&!launch.Current)
                 Revoke(T("Разрешение открытия сайта истекло.","Website launch permission expired."));
+            else if(appShare is {Ready:true} app&&!app.Current)
+                Revoke(T("Разрешение запуска приложения истекло.","App launch permission expired."));
             else UpdateButtons();
         };
         timer.Start();
@@ -1034,7 +1056,7 @@ internal sealed class SemanticControlWindow : Window
     }
     private void ApplyMode()
     {
-        int wantedCount=LocalMode?4:webOrigin is null?5:7;
+        int wantedCount=ScopeChoices(LocalMode).Length;
         if(scopeMode.Items.Count!=wantedCount)
         {
             int index=scopeMode.SelectedIndex;
@@ -1042,6 +1064,7 @@ internal sealed class SemanticControlWindow : Window
             scopeMode.SelectedIndex=index>=0&&index<wantedCount?index:0;
         }
         launchSite.Visibility=Mode=="launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
+        if(appPicker is not null)appPicker.Visibility=Mode=="app-launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
         bool onWindows=Mode is "window" or "windows" or "visual" or "coordinate";
         windows.SelectionMode=Mode=="windows"?W.SelectionMode.Multiple:W.SelectionMode.Single;
         windows.Visibility=onWindows?Visibility.Visible:Visibility.Collapsed;
@@ -1050,6 +1073,7 @@ internal sealed class SemanticControlWindow : Window
         {
             "visual"=>T("ChatGPT сможет видеть только выбранное окно после запуска. Действия по пикселям запрещены. Не выбирай окно с личными данными.","ChatGPT can see only the selected window after start. Pixel actions are disabled. Do not select private content."),
             "coordinate"=>T("ChatGPT сможет видеть выбранное окно и выполнять одно действие по свежему кадру. Физическая мышь не двигается; другие окна недоступны. Стоп отзывает доступ.","ChatGPT can see the selected window and request one action per fresh frame. No physical mouse movement or access to other windows. Stop revokes access."),
+            "app-launch"=>T("Выбери одно приложение. ChatGPT сможет открыть его один раз, но не получит доступ к новому окну.","Choose one app. ChatGPT may launch it once, without access to the new window."),
             "launch"=>T("ChatGPT сможет один раз открыть только этот сайт в браузере. Доступ к окнам и экрану не предоставляется. Разрешение действует 2 минуты.","ChatGPT can open only this website once in the browser. No window or screen access. Permission expires in 2 minutes."),
             "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
             "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
@@ -1080,6 +1104,7 @@ internal sealed class SemanticControlWindow : Window
     {
         selection.Text=Mode switch
         {
+            "app-launch"=>T("Выбери приложение в списке.","Choose an app in the list."),
             "launch"=>SelectedLaunchUrl is { } site?site:T("Выбери сайт.","Choose a website."),
             "monitor"=>monitors.SelectedItem is SemanticMonitor monitor ? T("Выбран монитор: ","Selected monitor: ")+monitor.Id+" · "+monitor.Bounds.Width+"×"+monitor.Bounds.Height : T("Монитор не выбран","No monitor selected"),
             "desktop"=>T("Мониторов: ","Monitors: ")+availableMonitors.Count,
@@ -1092,7 +1117,7 @@ internal sealed class SemanticControlWindow : Window
         bool active=share is {Active:true,Stop.IsCancellationRequested:false};
         bool ready=active && share is { Busy:false } && !NativeBusy;
         refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=launchSite.IsEnabled=!exists&&!scanningWindows;
-        bool selected=Mode switch { "launch"=>!LocalMode&&SelectedLaunchUrl is not null, "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
+        bool selected=Mode switch { "app-launch"=>false, "launch"=>!LocalMode&&SelectedLaunchUrl is not null, "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
             "desktop"=>availableMonitors.Count>0, _=>windows.SelectedItems.Count==1 };
         bool webReady=webOrigin is null||fixtureQaRunning||
             webDevice is { } linked&&PersistentDeviceClient.Valid(linked,webOrigin);
@@ -1105,8 +1130,8 @@ internal sealed class SemanticControlWindow : Window
         // then let semantic_start activate it. Keep start.IsEnabled as the
         // existing common guard; local voice still starts immediately.
         start.Visibility=LocalMode?Visibility.Visible:Visibility.Collapsed;
-        arm.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
-        stop.IsEnabled=exists;stop.Visibility=exists?Visibility.Visible:Visibility.Collapsed;refresh.Visibility=Mode=="launch"?Visibility.Collapsed:Visibility.Visible;
+        arm.Visibility=LocalMode||Mode=="app-launch"?Visibility.Collapsed:Visibility.Visible;
+        stop.IsEnabled=exists;stop.Visibility=exists?Visibility.Visible:Visibility.Collapsed;refresh.Visibility=Mode is "launch" or "app-launch"?Visibility.Collapsed:Visibility.Visible;
         copy.IsEnabled=copyConfig.IsEnabled=connectionHost is not null&&!LocalMode;
         copy.Visibility=copyConfig.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
         connectionCard.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
@@ -1181,6 +1206,59 @@ internal sealed class SemanticControlWindow : Window
         if(s.LocalVoice) EnableLocalVoice(s);
         else if(webOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
         UpdateButtons();
+    }
+
+    private async Task<AppStatus> PrepareAppAsync(string catalogId,CancellationToken choiceStop)
+    {
+        if(closed||SessionExists||LocalMode||Mode!="app-launch"||!AppModeAvailable||connectionHost is not { } host||fixtureQaRunning)return new("idle");
+        host.Advance();
+        var next=new AppShare(new AppLaunchSession(appCatalog,new WindowsStartAppLauncher()),host.Epoch);
+        Volatile.Write(ref appShare,next);UpdateButtons();
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(choiceStop,next.Stop.Token);
+        bool Current()=>ReferenceEquals(appShare,next)&&host.Epoch==next.Epoch&&!limit.IsCancellationRequested&&!closed;
+        try
+        {
+            var selected=await next.Session.PrepareLocalAsync("local-chatgpt",catalogId,next.Epoch,limit.Token);
+            if(!Current()||selected.State!="armed")throw new InvalidOperationException("App unavailable.");
+            PersistentDeviceClient.Grant? webGrant=null;
+            if(webOrigin is { } relay)
+            {
+                using var http=SemanticWebAgent.NewClient();
+                var binding=webDevice??throw new InvalidOperationException("Device link required.");
+                webGrant=await PersistentDeviceClient.ArmAppAsync(http,binding,relay,selected.AppId!,next.Epoch,()=>host.Epoch,limit.Token);
+                if(!Current()){
+                    try{
+                        using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        using var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,webGrant.AgentEndpoint);
+                        request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",webGrant.AgentToken);
+                        request.Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{op="revoke",lease=webGrant.Lease}),System.Text.Encoding.UTF8,"application/json");
+                        using var ignored=await http.SendAsync(request,finish.Token);
+                    }catch(Exception){}
+                    throw new InvalidOperationException("Local arm changed.");
+                }
+            }
+            next.Ready=true;UpdateButtons();
+            if(webGrant is { } grant)_=RunAppWebAsync(next,grant);
+            return selected;
+        }
+        catch{if(ReferenceEquals(appShare,next))Revoke(T("Не удалось подготовить запуск приложения.","App launch preparation failed."));return new("idle");}
+    }
+    private async Task RunAppWebAsync(AppShare next,PersistentDeviceClient.Grant grant)
+    {
+        try{if(connectionHost is { } host&&ReferenceEquals(appShare,next))await host.RunWebPairingAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,next.Stop.Token);}
+        catch(Exception){}finally{if(ReferenceEquals(appShare,next))Revoke(T("Подключение для запуска приложения остановлено.","App launch connection stopped."));}
+    }
+    private async Task<object> RouteAppAsync(AppShare next,SemanticRequest req,CancellationToken token,bool remote)
+    {
+        if(!next.Ready||!next.Current||!remote||closed||!ReferenceEquals(appShare,next)||connectionHost?.Epoch!=next.Epoch)
+            return SemanticPipeEndpoint.Error("access_revoked");
+        byte[] wire=req.Op=="open_app"?System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{op=req.Op,app_id=req.AppId}):
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{op=req.Op});
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(next.Stop.Token,token);
+        var result=await next.Session.RouteAsync(wire,next.Epoch,remote,linked.Token);
+        if(req.Op=="stop"&&ReferenceEquals(appShare,next))Revoke(T("Разрешение запуска приложения отозвано.","App launch permission revoked."));
+        if(req.Op=="open_app"&&ReferenceEquals(appShare,next)){status.Text=T("Запрос запуска обработан. Повторный запуск запрещён.","Launch request handled. No repeat.");UpdateButtons();}
+        return result;
     }
 
     private void StartLaunch(string url)
@@ -1625,10 +1703,11 @@ internal sealed class SemanticControlWindow : Window
         UpdateButtons();
     }
 
-    internal bool HasRemoteShare=>Volatile.Read(ref launchShare) is {Stop.IsCancellationRequested:false}||
+    internal bool HasRemoteShare=>Volatile.Read(ref appShare) is {Ready:true,Stop.IsCancellationRequested:false}||Volatile.Read(ref launchShare) is {Stop.IsCancellationRequested:false}||
         Volatile.Read(ref share) is {LocalVoice:false,Stop.IsCancellationRequested:false};
     internal bool ConnectionAuthorized()
     {
+        var app=Volatile.Read(ref appShare);if(app is not null)return app.Ready&&app.Current;
         var launch=Volatile.Read(ref launchShare);
         if(launch is not null)return launch.Current;
         var current=Volatile.Read(ref share);
@@ -1642,6 +1721,7 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task<object> RouteAsync(SemanticRequest req, CancellationToken token,bool remote=false)
     {
+        if(appShare is { } app) return await RouteAppAsync(app,req,token,remote);
         if(launchShare is { } launch) return await RouteLaunchAsync(launch,req,token,remote);
         if (token.IsCancellationRequested || closed || share is not { } s || s.Stop.IsCancellationRequested)
             return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("access_revoked");
@@ -1897,6 +1977,12 @@ internal sealed class SemanticControlWindow : Window
 
     private void Revoke(string reason)
     {
+        if(appShare is { } oldApp)
+        {
+            connectionHost?.Advance();Volatile.Write(ref appShare,null);
+            oldApp.Ready=false;oldApp.Stop.Cancel();oldApp.Session.Dispose();
+            appPicker?.ShowEnded();
+        }
         if(launchShare is { } oldLaunch)
         {
             connectionHost?.Advance();Volatile.Write(ref launchShare,null);

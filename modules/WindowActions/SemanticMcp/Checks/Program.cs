@@ -47,7 +47,7 @@ static class Checks
         using var list = await Request(fake, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
         var names = list!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(tool => tool.GetProperty("name").GetString()).ToArray();
-        Expect(names.SequenceEqual(new[]{"semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_write_empty_editor","semantic_report","semantic_open_url","semantic_stop"}), "ten tools");
+        Expect(names.SequenceEqual(new[]{"semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_write_empty_editor","semantic_report","semantic_open_app","semantic_open_url","semantic_stop"}), "eleven tools");
         using var status = await Request(fake, """{"jsonrpc":"2.0","id":"status","method":"tools/call","params":{"name":"semantic_status","arguments":{}}}""");
         Expect(calls.Count == 1 && calls[0].Op == "status", "status dispatch");
         Expect(status!.RootElement.GetProperty("id").GetString() == "status", "string id");
@@ -80,6 +80,12 @@ static class Checks
         var count = calls.Count;
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_action","arguments":{"ref":"abc","kind":"write_empty_editor","text":"x"}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_write_empty_editor","arguments":{"ref":"abc","text":"x","overwrite":true}}}""",-32602);
+        var appId=new string('a',64);
+        using var appLaunch=await Request(fake,JsonSerializer.Serialize(new{jsonrpc="2.0",id=43,method="tools/call",@params=new{name="semantic_open_app",arguments=new{app_id=appId}}}));
+        Expect(calls[^1]==new PipeRequest("open_app",AppId:appId),"typed app dispatch");
+        count++;
+        await ExpectError(fake,JsonSerializer.Serialize(new{jsonrpc="2.0",id=44,method="tools/call",@params=new{name="semantic_open_app",arguments=new{app_id=appId,path="cmd.exe"}}}),-32602);
+        Expect(!McpRelay.IsValidPipeRequest(new PipeRequest("status",AppId:appId)),"app_id cannot attach to other op");
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"https://www.youtube.com/?x=1"}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"https://music.yandex.ru/","ref":"a"}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"file:///C:/test"}}}""",-32602);

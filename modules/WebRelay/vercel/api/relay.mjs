@@ -21,7 +21,7 @@ export default async function relay(req,res){
    }
    const config=configFromEnv(process.env);
    const route=req.query?.route;
-   if(typeof route!=='string'||!['/mcp','/agent','/device/start','/device/claim','/device/poll','/device/cancel','/device/arm','/device/arm-launch','/device/arm-visual','/device/revoke','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(route))
+   if(typeof route!=='string'||!['/mcp','/agent','/device/start','/device/claim','/device/poll','/device/cancel','/device/arm','/device/arm-launch','/device/arm-app','/device/arm-visual','/device/revoke','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(route))
       return send(404,{error:'unsupported'});
    if(Object.keys(req.query).some(k=>k!=='route'))return send(400,{error:'query_not_allowed'});
    if(req.method==='GET'&&route.startsWith('/.well-known/'))return send(200,{resource:config.mcp,authorization_servers:[config.issuer],scopes_supported:['openid']});

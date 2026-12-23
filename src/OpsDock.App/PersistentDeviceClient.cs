@@ -125,6 +125,20 @@ internal static class PersistentDeviceClient
         }
         return new(endpoint,lease!,agent!);
     }
+    internal static async Task<Grant> ArmAppAsync(HttpClient client,PersistentDeviceBinding binding,Uri pinnedOrigin,string appId,long epoch,Func<long> current,CancellationToken localStop)
+    {
+        if(!Opaque(appId)||!Valid(binding,pinnedOrigin)||!Current(epoch,current,localStop))throw new InvalidOperationException("Device link or local arm unavailable.");
+        using var answer=await Post(client,new Uri(pinnedOrigin,"/device/arm-app"),new{device_id=binding.DeviceId,app_id=appId,arm_nonce=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32))},localStop,binding.DeviceToken);
+        var r=answer.RootElement;var lease=r.GetProperty("lease").GetString();var agent=r.GetProperty("agent_token").GetString();int expires=r.GetProperty("expires_in").GetInt32();
+        if(!Opaque(lease)||!Opaque(agent)||lease==agent||expires is <1 or >120)throw new InvalidDataException("Invalid arm grant.");
+        var endpoint=new Uri(pinnedOrigin,"/agent");
+        if(!Current(epoch,current,localStop))
+        {
+            try{using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(2));using var ignored=await Post(client,endpoint,new{op="revoke",lease},finish.Token,agent);}catch(Exception){}
+            throw new InvalidOperationException("Local arm changed.");
+        }
+        return new(endpoint,lease!,agent!);
+    }
     // Returns only after server confirms revocation. Do not silently remove
     // stored credential on transient failure; offer "forget locally" separately.
     internal static async Task RevokeAsync(HttpClient client,PersistentDeviceBinding binding,Uri origin,CancellationToken ct)
