@@ -15,3 +15,6 @@ V15 passed live ChatGPT Free (one Add, 0→1, Stop). V16 keeps that browser prot
 - Published package 36/36 SHA256 verified; 9 browser-component files byte-identical to V15. App SHA256 `3B32E50CA9DD95B93566CFCDDF43E10A73636660A21B2BF6398CB103295A2339`; launcher `A4453758D9FD3C7D038D230A9772EC7D312A4E6985F4FC740DDBCAF256F0163C`.
 
 Human acceptance remains: normal first-run wizard + fresh ChatGPT Web link and selected-tab test; target around two minutes, external login/permission time not guaranteed. V15 is preserved.
+
+## Live Free Web acceptance — 2026-12-23 20:06 MSK
+Tester reported armed browser-tab scope, active start, fresh DOM observed Add and Counter: 0, exactly one invoke dispatched_unverified, fresh DOM Counter: 1, stopped. No retries. Frame and coordinate flags false. Tester noted target tab was not foreground; selected-tab DOM control worked without switching it. Browser setup still needs clearer first-run instructions (Web plugin, browser extension, local Codex MCP); setup duration unmeasured. Native Windows source and fixture cleanup pending connectivity.
