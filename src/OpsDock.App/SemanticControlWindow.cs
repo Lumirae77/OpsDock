@@ -694,7 +694,7 @@ internal sealed class SemanticControlWindow : Window
                             throw new InvalidOperationException("Visual completion id mismatch.");
                         bool ok=r.GetProperty("ok").GetBoolean();string? status=r.GetProperty("status").GetString();var operation=ops[completed];
                         if(operation=="start"&&(!ok||status!="active")||operation=="stop"&&(!ok||status!="stopped")||
-                           operation=="coordinate"&&(ok||status!="coordinate_disabled"))
+                           operation=="coordinate"&&(ok||status!="not_dispatched"||r.GetProperty("reason").GetString()!="access_revoked"||r.GetProperty("retry").GetBoolean()||!r.GetProperty("mustObserveAgain").GetBoolean()))
                             throw new InvalidOperationException("Visual start/stop/coordinate scope result "+status);
                         if(operation=="frame")
                         {
