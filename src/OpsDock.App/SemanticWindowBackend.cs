@@ -291,7 +291,7 @@ internal sealed class SemanticWindowBackend
             if (expected is null || token.IsCancellationRequested || !authorized())
                 return "rejected";
             if (!expected.Actions.Contains(kind, StringComparer.Ordinal) ||
-                (kind == "set_text" ? !ValidText(text) : text is not null))
+                (kind == MultilineTextPolicy.Kind ? !MultilineTextPolicy.IsValid(text) : kind == "set_text" ? !ValidText(text) : text is not null))
                 return "unsupported";
 
             bool CheckTarget() => !token.IsCancellationRequested && authorized() && IsCurrent() &&
@@ -338,11 +338,12 @@ internal sealed class SemanticWindowBackend
 
             // Stale authorization or changed UI must be detected immediately
             // before the one native UI Automation call. No keyboard fallback.
-            bool Dispatch(Action perform)
+            bool Dispatch(Action perform, Func<bool>? finalCheck = null)
             {
                 if (!MatchesElement() || !CheckTarget()) return false;
                 foreground = GetForegroundWindow();
-                if (token.IsCancellationRequested || !authorized()) return false;
+                if (token.IsCancellationRequested || !authorized() || (finalCheck is not null && !finalCheck()) ||
+                    token.IsCancellationRequested || !authorized()) return false;
                 dispatched = true; // If provider throws, action outcome is unknown.
                 perform();
                 dispatchCompleted = true;
@@ -413,6 +414,41 @@ internal sealed class SemanticWindowBackend
                         return range.GetText(limit);
                     });
                     break;
+                case MultilineTextPolicy.Kind when Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } editor:
+                {
+                    bool CurrentEditor()
+                    {
+                        if (!MatchesElement() || !CheckTarget() || !EligibleEmptyEditor(element)) return false;
+                        var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
+                        return currentRoot is not null && currentRoot.Current.ProcessId == target.Identity.Pid &&
+                            currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId);
+                    }
+                    string? ReadEditor(int limit)
+                    {
+                        if (!CurrentEditor() || Pattern<TextPattern>(element, TextPattern.Pattern) is not { } document)
+                            return null;
+                        var range = document.DocumentRange;
+                        var enclosing = range.GetEnclosingElement();
+                        if (enclosing is null || enclosing.Current.ProcessId != target.Identity.Pid ||
+                            !KnownNonPassword(enclosing) ||
+                            !enclosing.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) ||
+                            !IsDescendantOfRoot(enclosing, expected.RootId, target.Identity.Pid, token) ||
+                            !CurrentEditor()) return null;
+                        return range.GetText(limit);
+                    }
+                    string refusal = "target_changed";
+                    // No content inspection in Observe; immediately before dispatch
+                    // check exact editor identity + explicit empty state locally.
+                    bool EmptyAndCurrent()
+                    {
+                        refusal = MultilineTextPolicy.CheckEmpty(CurrentEditor, ReadEditor);
+                        return refusal == "empty";
+                    }
+                    if (!Dispatch(() => editor.SetValue(text!), EmptyAndCurrent))
+                        return refusal == "empty" ? "target_changed" : refusal;
+                    verified = MultilineTextPolicy.VerifyReceipt(text!, CurrentEditor, ReadEditor);
+                    break;
+                }
                 default:
                     return "unsupported";
             }
@@ -463,6 +499,10 @@ internal sealed class SemanticWindowBackend
     // TextPattern alone is read-only: set_text is offered only for ValuePattern
     // with an explicit writable property.
     private static bool IsTextSurface(ControlType type) => type == ControlType.Edit || type == ControlType.Document;
+    private static bool EligibleEmptyEditor(AutomationElement element) =>
+        element.Current.ControlType == ControlType.Document && KnownNonPassword(element) &&
+        Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } value && !value.Current.IsReadOnly &&
+        Pattern<TextPattern>(element, TextPattern.Pattern) is not null;
 
     private static bool TryDescribeControl(AutomationElement element, Rect windowBounds, out Description info,
         Func<bool> rawAncestryVerified)
@@ -506,6 +546,9 @@ internal sealed class SemanticWindowBackend
         }
         if (IsTextSurface(type) && Pattern<ValuePattern>(element, ValuePattern.Pattern) is { } value &&
             !value.Current.IsReadOnly) actions.Add("set_text");
+        // Document with two explicit UIA patterns only: not generic single-line
+        // Edit controls, search fields, web URL bars or arbitrary text surfaces.
+        if (EligibleEmptyEditor(element)) actions.Add(MultilineTextPolicy.Kind);
         // TextPattern-only editors legitimately have no supported write action.
         // Return a metadata-only observation so the caller can distinguish
         // an unsupported editor from an empty/missing window. Do not fetch
@@ -597,7 +640,7 @@ internal sealed class SemanticWindowBackend
 
     internal static string DispatchReceipt(string kind, bool verified, nint before, nint after)
     {
-        if (after != before && !(kind == "set_text" && verified))
+        if (after != before && !((kind == "set_text" || kind == MultilineTextPolicy.Kind) && verified))
             return "dispatched_focus_changed";
         return verified ? "verified" : "dispatched_unverified";
     }

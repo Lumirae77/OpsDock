@@ -9,4 +9,5 @@
     <Compile Include="../../../src/OpsDock.App/SemanticConnectionConfig.cs" Link="SemanticConnectionConfig.cs" />
     <InternalsVisibleTo Include="OpsDock.SemanticMcp.Checks" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../../src/OpsDock.App/MultilineTextPolicy.cs" Link="MultilineTextPolicy.cs" /></ItemGroup>
 </Project>

@@ -28,6 +28,49 @@ internal static class SemanticFrameCapture
     }
     private sealed record Encoded(int Width, int Height, string Base64);
 
+    internal sealed record CoordinateFrameResult(object Response,BackgroundCoordinateBackend.Frame? Witness);
+    internal static async Task<CoordinateFrameResult> CaptureCoordinateAsync(SemanticScopeBackend scope,Func<bool> authorized,
+        bool coordinateEnabled,CancellationToken token)
+    {
+        if(scope.Mode!="window"||scope.Targets.Count!=1||!Current())return Denied("coordinate_scope_required");
+        var target=scope.Targets[0];
+        try
+        {
+            // Single-window visual-only shares also return one opaque frame ID,
+            // but no action witness exists unless the local coordinate grant is on.
+            BackgroundCoordinateBackend.Anchor? anchor=coordinateEnabled?
+                await Task.Run(()=>BackgroundCoordinateBackend.CreateAnchor(scope,Current),token).WaitAsync(token):null;
+            if(coordinateEnabled&&anchor is null)return Denied("coordinate_unavailable");
+            if(!Current())return Denied("access_revoked");
+            using var capture=BoundWindowCapture.OpenAfterConsent(target.Identity,
+                ()=>Current()&&target.Identity.IsCurrent()&&(!coordinateEnabled||anchor!.Current()),preferNativePacing:false);
+            var sample=await capture.PollAsync(token);
+            if(sample.Pixels is not { } pixels)return Denied("frame_unavailable");
+            try
+            {
+                long sampleAt=System.Diagnostics.Stopwatch.GetTimestamp();
+                long capturedAtUnixMs=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if(!Current())return Denied("access_revoked");
+                var encoded=await Task.Run(()=>Encode(pixels,token,180*1024),token);
+                if(encoded is null)return Denied("frame_too_large");
+                if(!Current()||System.Diagnostics.Stopwatch.GetElapsedTime(sampleAt)>=TimeSpan.FromSeconds(15))return Denied("frame_expired");
+                var witness=coordinateEnabled?BackgroundCoordinateBackend.Freeze(anchor!,pixels,encoded.Width,encoded.Height,sampleAt):null;
+                if(coordinateEnabled&&(witness is null||!witness.Fresh))return Denied("coordinate_unavailable");
+                if(!Current())return Denied("access_revoked");
+                return new CoordinateFrameResult(new {ok=true,status="frame",frame=new
+                {
+                    frame_id=(witness?.Id??Guid.NewGuid()).ToString("D"),width=encoded.Width,height=encoded.Height,
+                    sourceWidth=pixels.Width,sourceHeight=pixels.Height,capturedAtUnixMs,expiresInSeconds=15,
+                    mimeType="image/png",data=encoded.Base64
+                }},witness);
+            }
+            finally{CryptographicOperations.ZeroMemory(pixels.Bgra);}
+        }
+        catch(Exception ex) when(ex is UnauthorizedAccessException or InvalidOperationException or ArgumentException or OperationCanceledException or NotSupportedException or IOException or ExternalException or OverflowException)
+        {return Denied(Current()?"frame_unavailable":"access_revoked");}
+        bool Current()=>!token.IsCancellationRequested&&authorized()&&scope.IsCurrent();
+        CoordinateFrameResult Denied(string code)=>new(SemanticPipeEndpoint.Error(code),null);
+    }
     internal static async Task<object> CaptureAsync(SemanticScopeBackend scope, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -133,7 +176,7 @@ internal static class SemanticFrameCapture
         finally { bitmap.UnlockBits(locked); }
     }
 
-    private static Encoded? Encode(CapturePixels pixels, CancellationToken token)
+    private static Encoded? Encode(CapturePixels pixels, CancellationToken token,int maxBytes=MaximumPngBytes)
     {
         token.ThrowIfCancellationRequested();
         if (pixels.Width <= 0 || pixels.Height <= 0 ||
@@ -158,7 +201,7 @@ internal static class SemanticFrameCapture
             {
                 encoder.Save(stream);
                 token.ThrowIfCancellationRequested();
-                if (stream.Length <= MaximumPngBytes && view.PixelWidth <= MaximumImageEdge &&
+                if (stream.Length <= maxBytes && view.PixelWidth <= MaximumImageEdge &&
                     view.PixelHeight <= MaximumImageEdge && stream.TryGetBuffer(out var bytes))
                     return new(view.PixelWidth, view.PixelHeight,
                         Convert.ToBase64String(bytes.Array!, bytes.Offset, checked((int)stream.Length)));

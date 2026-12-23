@@ -17,11 +17,14 @@ namespace OpsDock.App;
 // Scope selection and arming happen here, never in MCP.
 internal sealed class SemanticControlWindow : Window
 {
-    private sealed class Share(SemanticScopeBackend scope,bool localVoice,bool active)
+    private sealed class Share(SemanticScopeBackend scope,bool localVoice,bool active,bool visual=false,bool coordinate=false)
     {
         internal readonly SemanticScopeBackend Scope = scope;
         internal readonly CancellationTokenSource Stop = new();
         internal readonly bool LocalVoice=localVoice;
+        internal readonly bool Visual=visual;
+        internal readonly bool CoordinateEnabled=coordinate;
+        internal BackgroundCoordinateBackend.Frame? CoordinateWitness;
         internal volatile bool Active=active;
         internal volatile bool FrameEnabled;
         internal long FrameEpoch;
@@ -54,7 +57,8 @@ internal sealed class SemanticControlWindow : Window
     private string[] ScopeChoices(bool local)
     {
         string[] choices=[T("Одно окно","One window"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
-        return local?choices:[..choices,T("Открыть сайт один раз","Open one website once")];
+        return local?choices:webOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
+            [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно + показ","One window + sharing"),T("Одно окно + показ и действия по изображению","One window + sharing and image actions")];
     }
     private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 148 };
     private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 130 };
@@ -123,10 +127,10 @@ internal sealed class SemanticControlWindow : Window
     private SemanticPointerMarker? marker;
     private (int X,int Y)? lastMarkerPoint;
     private SemanticSessionOverlay? overlay;
-    private bool hiddenForOverlay,fixtureQaRunning = false;
+    private bool hiddenForOverlay,fixtureQaRunning;
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
-    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", _ => "window" };
+    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => "visual", 6 => "coordinate", _ => "window" };
     private bool closed;
     private bool scanningWindows;
     private static int nativeOperation;
@@ -227,7 +231,7 @@ internal sealed class SemanticControlWindow : Window
             webSettings.Children.Add(pluginHelp);
             webSettings.Children.Add(add);
             webSettings.Children.Add(unlinkDevice);
-
+            
         }
         connection.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
@@ -322,7 +326,7 @@ internal sealed class SemanticControlWindow : Window
             kinds.SelectedIndex = kinds.Items.Count > 0 ? 0 : -1;
             UpdateButtons();
         };
-        kinds.SelectionChanged += (_, _) => { value.Visibility = kinds.SelectedItem is "set_text" ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
+        kinds.SelectionChanged += (_, _) => { value.AcceptsReturn = kinds.SelectedItem is MultilineTextPolicy.Kind; value.MaxLength = value.AcceptsReturn ? MultilineTextPolicy.MaxUtf16 : 1024; value.Visibility = kinds.SelectedItem is "set_text" or MultilineTextPolicy.Kind ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && !hiddenForOverlay) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
         IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists && !hiddenForOverlay) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
         Closed += (_, _) =>
@@ -408,8 +412,15 @@ internal sealed class SemanticControlWindow : Window
                 throw new InvalidOperationException("Synthetic Document capability mismatch. UIA roles/actions: "+
                     string.Join("; ",active.Controls.Select(c=>c.Role+"="+string.Join(",",c.Actions)))+
                     "; diagnostic="+active.Scope.ObservationDiagnostic);
-            var documentControl=active.Controls.Single(c=>c.Role=="Document"&&c.Actions.Contains("set_text"));
-            var writeReply=await RouteAsync(new("action",documentControl.Ref,"set_text","OpsDock synthetic receipt"),CancellationToken.None);
+            var unknownEditor=active.Controls.Single(c=>c.Role=="Document"&&!c.Actions.Contains("set_text"));
+            if(IsOk(await SendWireAsync(new("action",unknownEditor.Ref,MultilineTextPolicy.Kind,"must not edit readonly"))))
+                throw new InvalidOperationException("Multiline accepted unknown/readonly editor.");
+            await RouteAsync(new("observe"),CancellationToken.None);
+            var documentControl=active.Controls.Single(c=>c.Role=="Document"&&c.Actions.Contains(MultilineTextPolicy.Kind));
+            if(active.Controls.Any(c=>c.Role!="Document"&&c.Actions.Contains(MultilineTextPolicy.Kind)))
+                throw new InvalidOperationException("Multiline advertised on non-document.");
+            string snippet="int main() {\n\treturn 0;\n}\n";
+            var writeReply=await SendWireAsync(new("action",documentControl.Ref,MultilineTextPolicy.Kind,snippet));
             string actualReceipt="";
             for(int i=0;i<30;i++)
             {
@@ -420,11 +431,18 @@ internal sealed class SemanticControlWindow : Window
             }
             string textReceipt=StatusOf(writeReply);
             var receiptJson=System.Text.Json.JsonSerializer.SerializeToElement(writeReply);
-            if(!IsOk(writeReply)||actualReceipt!="1:OpsDock synthetic receipt"||
+            if(!IsOk(writeReply)||textReceipt!="verified"||
+                actualReceipt.Replace("\r\n","\n")!="1:"+snippet||
                 !receiptJson.TryGetProperty("mustObserveAgain",out var observeRequired)||!observeRequired.GetBoolean())
-                throw new InvalidOperationException("Synthetic set_text failed: "+textReceipt+", write count/content mismatch or ref not expired.");
-            // Readback may be conservatively unavailable on a provider. The
-            // actual local write above is separately verified by fixture output.
+                throw new InvalidOperationException("Synthetic multiline failed: "+textReceipt+", write count/content mismatch or ref not expired.");
+            if(IsOk(await SendWireAsync(new("action",documentControl.Ref,MultilineTextPolicy.Kind,"must not replay"))))
+                throw new InvalidOperationException("Multiline reference replay accepted.");
+            await RouteAsync(new("observe"),CancellationToken.None);
+            documentControl=active.Controls.Single(c=>c.Role=="Document"&&c.Actions.Contains(MultilineTextPolicy.Kind));
+            if(StatusOf(await SendWireAsync(new("action",documentControl.Ref,MultilineTextPolicy.Kind,"must not overwrite")))!="editor_not_empty")
+                throw new InvalidOperationException("Multiline accepted nonempty editor.");
+            if(System.IO.File.ReadAllText(resultPath+".receipt").Replace("\r\n","\n")!="1:"+snippet)
+                throw new InvalidOperationException("Multiline changed existing content.");
             await RouteAsync(new("observe"),CancellationToken.None);
             var button=active.Controls.SingleOrDefault(c=>c.Name.EndsWith(" · Increment counter",StringComparison.Ordinal)
                 &&c.Actions.Contains("invoke"));
@@ -455,11 +473,13 @@ internal sealed class SemanticControlWindow : Window
             if(!IsOk(await SendWireAsync(new("stop"))))
                 throw new InvalidOperationException($"Stop did not report success; invoke status={replyStatus}; count={count}; single PNG={single}; multi PNG=NOT RUN.");
             if(StatusOf(await SendWireAsync(new("status")))!="idle")throw new InvalidOperationException("Persistent MCP did not return idle after Stop.");
-            foreach(var op in new[]{new SemanticRequest("observe"),new SemanticRequest("action",button.Ref,"invoke"),new SemanticRequest("frame")})
+            foreach(var op in new[]{new SemanticRequest("observe"),new SemanticRequest("action",button.Ref,"invoke"),new SemanticRequest("action",documentControl.Ref,MultilineTextPolicy.Kind,"must not write after Stop"),new SemanticRequest("frame")})
                 if(IsOk(await SendWireAsync(op)))
                     throw new InvalidOperationException("Access survived Stop: "+op.Op);
             if(System.IO.File.ReadAllText(resultPath)!="1")
                 throw new InvalidOperationException("Synthetic count changed after Stop.");
+            if(System.IO.File.ReadAllText(resultPath+".receipt").Replace("\r\n","\n")!="1:"+snippet)
+                throw new InvalidOperationException("Synthetic editor changed after Stop.");
             string multi="NOT RUN: synthetic peer missing";
             var peer=windows.Items.OfType<SemanticWindowBackend.Target>().SingleOrDefault(t=>
                 t.Identity.Pid==fixture.Id&&t.Title=="OpsDock QA — Peer");
@@ -540,8 +560,9 @@ internal sealed class SemanticControlWindow : Window
                 }
                 finally{Revoke("Launch web QA finished.");qaUriLauncher=null;scopeMode.SelectedIndex=0;}
             }
-            return "PASS launch-only mock arm + web poll/complete/stop; exact one-shot named pipe with fake launcher, no real URL; cross URL/window/frame denied, Stop.\nPASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
-                "\nPASS synthetic set_text exactly once; mustObserveAgain=true; provider receipt="+textReceipt+"\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
+            string visualEvidence=await VerifyVisualWebForQaAsync(target);
+            return visualEvidence+"\nPASS launch-only mock arm + web poll/complete/stop; exact one-shot named pipe with fake launcher, no real URL; cross URL/window/frame denied, Stop.\nPASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
+                "\nPASS synthetic multiline exactly once, nonempty/replay/Stop denied; mustObserveAgain=true; provider receipt="+textReceipt+"\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
             async Task<System.Text.Json.JsonElement> SendWireAsync(SemanticRequest req)
             {
                 string name=connectionHost?.PipeName??throw new InvalidOperationException("QA session has no MCP connection.");
@@ -601,6 +622,110 @@ internal sealed class SemanticControlWindow : Window
             .TryGetProperty("ok",out var ok)&&ok.ValueKind==System.Text.Json.JsonValueKind.True;
         static string StatusOf(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
             .TryGetProperty("status",out var value)?value.GetString()??"<null>":"<missing>";
+    }
+
+    private async Task<string> VerifyVisualWebForQaAsync(SemanticWindowBackend.Target target)
+    {
+        if(webOrigin is not { } origin||connectionHost is not { } host)return "NOT RUN visual web mock: TEST origin missing";
+        scopeMode.SelectedIndex=5;
+        windows.SelectedItem=target;UpdateButtons();Start(remoteArm:true);
+        try
+        {
+            if(share is not {Visual:true,CoordinateEnabled:false,FrameEnabled:true,Active:false} s||
+                s.Scope.Mode!="window"||s.Scope.Targets.Count!=1)throw new InvalidOperationException("Visual-only QA grant incorrect.");
+            using var handler=new VisualWebFixtureHttp(origin);
+            using var http=new System.Net.Http.HttpClient(handler);
+            long epoch=host.Epoch;
+            var binding=new PersistentDeviceBinding(origin,handler.Device,handler.Token,DateTimeOffset.UtcNow.AddDays(1));
+            var grant=await PersistentDeviceClient.ArmVisualAsync(http,binding,origin,false,epoch,()=>host.Epoch,s.Stop.Token);
+            if(!handler.Armed||grant.Lease!=handler.Lease||grant.AgentToken!=handler.Agent)
+                throw new InvalidOperationException("Visual arm contract failed.");
+            await host.RunWebPairingForQaAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,s.Stop.Token,http)
+                .WaitAsync(TimeSpan.FromSeconds(35));
+            if(!handler.Passed||share is not null||HasRemoteShare)
+                throw new InvalidOperationException("Visual web mock incomplete: "+handler.Evidence);
+            return handler.Evidence+"; frame-only coordinate denied and Stop/revoke PASS";
+        }
+        finally{Revoke("Visual-only QA finished.");scopeMode.SelectedIndex=0;}
+    }
+    private sealed class VisualWebFixtureHttp(Uri origin):System.Net.Http.HttpMessageHandler
+    {
+        internal readonly string Device=new('d',64),Token=new('e',64),Agent=new('a',64),Lease=new('b',64);
+        private readonly System.Security.Cryptography.RSA key=System.Security.Cryptography.RSA.Create(2048);
+        internal bool Armed,Revoked;private int issued,completed;
+        private string? frameId;
+        private readonly string[] ops=["start","frame","coordinate","stop"];
+        internal string Evidence="NOT RUN";
+        internal bool Passed=>Armed&&Revoked&&issued==4&&completed==4&&frameId is not null&&Evidence.StartsWith("PASS",StringComparison.Ordinal);
+        protected override void Dispose(bool disposing){if(disposing)key.Dispose();base.Dispose(disposing);}
+        protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage req,CancellationToken ct)
+        {
+            using var doc=System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));var b=doc.RootElement;
+            object response;
+            if(req.RequestUri==new Uri(origin,"/device/arm-visual"))
+            {
+                if(Armed||req.Headers.Authorization?.Parameter!=Token||b.GetProperty("device_id").GetString()!=Device||
+                    b.GetProperty("coordinate_enabled").GetBoolean()||!PersistentDeviceClient.Opaque(b.GetProperty("arm_nonce").GetString()))
+                    throw new InvalidOperationException("Visual QA arm auth or separate permission mismatch.");
+                Armed=true;response=new{lease=Lease,agent_token=Agent,expires_in=600};
+            }
+            else
+            {
+                if(!Armed||req.RequestUri!=new Uri(origin,"/agent")||req.Headers.Authorization?.Parameter!=Agent||b.GetProperty("lease").GetString()!=Lease)
+                    throw new InvalidOperationException("Visual QA agent auth mismatch.");
+                switch(b.GetProperty("op").GetString())
+                {
+                    case "poll":
+                        if(issued!=completed||issued>=ops.Length)response=new{job=(object?)null};
+                        else
+                        {
+                            var op=ops[issued];object fields=op switch
+                            {
+                                "frame"=>new{op,frame_key=Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())},
+                                "coordinate"=>new{op,frame_id=frameId,kind="click",x=5,y=5},
+                                _=>new{op}
+                            };
+                            response=new{job=new{id=(++issued).ToString("x64"),lease=Lease,state="taken",request=fields}};
+                        }
+                        break;
+                    case "complete":
+                        var r=b.GetProperty("response");
+                        if(issued!=completed+1||b.GetProperty("id").GetString()!=issued.ToString("x64"))
+                            throw new InvalidOperationException("Visual completion id mismatch.");
+                        bool ok=r.GetProperty("ok").GetBoolean();string? status=r.GetProperty("status").GetString();var operation=ops[completed];
+                        if(operation=="start"&&(!ok||status!="active")||operation=="stop"&&(!ok||status!="stopped")||
+                           operation=="coordinate"&&(ok||status!="coordinate_disabled"))
+                            throw new InvalidOperationException("Visual start/stop/coordinate scope result "+status);
+                        if(operation=="frame")
+                        {
+                            if(!ok||status!="frame"){Evidence="FAIL WGC frame: "+status;throw new InvalidOperationException(Evidence);}
+                            var f=r.GetProperty("frame");
+                            if(f.TryGetProperty("data",out _)||r.TryGetProperty("frames",out _)||!f.TryGetProperty("encrypted",out _))
+                                throw new InvalidOperationException("Plain frame leaked into web completion.");
+                            frameId=f.GetProperty("frame_id").GetString();
+                            string? nodeScript=Environment.GetEnvironmentVariable("OPSDOCK_QA_FRAME_VALIDATE_JS");
+                            if(string.IsNullOrWhiteSpace(nodeScript)||!System.IO.File.Exists(nodeScript))
+                                throw new InvalidOperationException("QA Node validator missing.");
+                            var info=new ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+                            info.ArgumentList.Add(nodeScript);
+                            using var proc=Process.Start(info)??throw new InvalidOperationException("QA Node validator unavailable.");
+                            await proc.StandardInput.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new{response=r,privateKey=key.ExportPkcs8PrivateKeyPem(),lease=Lease,job=issued.ToString("x64")}));
+                            proc.StandardInput.Close();
+                            var outTask=proc.StandardOutput.ReadToEndAsync();var errTask=proc.StandardError.ReadToEndAsync();
+                            await proc.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(8));
+                            string output=await outTask;_ = await errTask;
+                            if(proc.ExitCode!=0||!output.StartsWith("PASS WPF PNG",StringComparison.Ordinal))
+                                throw new InvalidOperationException("WPF frame relay validator failed: "+output);
+                            Evidence=output.Trim();
+                        }
+                        completed++;response=new{ok=true};break;
+                    case "revoke":Revoked=true;response=new{ok=true};break;
+                    default:throw new InvalidOperationException("Unknown visual QA operation.");
+                }
+            }
+            return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {RequestMessage=req,Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(response),System.Text.Encoding.UTF8,"application/json")};
+        }
     }
 
     private sealed class LaunchWebFixtureHttp(Uri origin):System.Net.Http.HttpMessageHandler
@@ -794,7 +919,7 @@ internal sealed class SemanticControlWindow : Window
         }
         VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
-        if(scopeMode.Items.Count!=5 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
+        if(scopeMode.Items.Count!=(webOrigin is null?5:7) || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
             throw new InvalidOperationException("Scope panel is incomplete or opened with an implicit grant.");
         if(start.Visibility!=Visibility.Collapsed||arm.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("ChatGPT mode must offer only the remote prepare action.");
@@ -909,7 +1034,7 @@ internal sealed class SemanticControlWindow : Window
     }
     private void ApplyMode()
     {
-        int wantedCount=LocalMode?4:5;
+        int wantedCount=LocalMode?4:webOrigin is null?5:7;
         if(scopeMode.Items.Count!=wantedCount)
         {
             int index=scopeMode.SelectedIndex;
@@ -917,12 +1042,14 @@ internal sealed class SemanticControlWindow : Window
             scopeMode.SelectedIndex=index>=0&&index<wantedCount?index:0;
         }
         launchSite.Visibility=Mode=="launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
-        bool onWindows=Mode is "window" or "windows";
+        bool onWindows=Mode is "window" or "windows" or "visual" or "coordinate";
         windows.SelectionMode=Mode=="windows"?W.SelectionMode.Multiple:W.SelectionMode.Single;
         windows.Visibility=onWindows?Visibility.Visible:Visibility.Collapsed;
         monitors.Visibility=Mode=="monitor"?Visibility.Visible:Visibility.Collapsed;
         scopeHint.Text=Mode switch
         {
+            "visual"=>T("ChatGPT сможет видеть только выбранное окно после запуска. Действия по пикселям запрещены. Не выбирай окно с личными данными.","ChatGPT can see only the selected window after start. Pixel actions are disabled. Do not select private content."),
+            "coordinate"=>T("ChatGPT сможет видеть выбранное окно и выполнять одно действие по свежему кадру. Физическая мышь не двигается; другие окна недоступны. Стоп отзывает доступ.","ChatGPT can see the selected window and request one action per fresh frame. No physical mouse movement or access to other windows. Stop revokes access."),
             "launch"=>T("ChatGPT сможет один раз открыть только этот сайт в браузере. Доступ к окнам и экрану не предоставляется. Разрешение действует 2 минуты.","ChatGPT can open only this website once in the browser. No window or screen access. Permission expires in 2 minutes."),
             "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
             "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
@@ -939,7 +1066,13 @@ internal sealed class SemanticControlWindow : Window
                 _=>T("Управление только в выбранном окне.","Control only in the selected window.")
             };
         }
-        arm.Content=Mode=="launch"?T("Разрешить открытие сайта","Allow website launch"):T("Подготовить запуск из ChatGPT","Prepare start from ChatGPT");
+        arm.Content=Mode switch
+        {
+            "launch"=>T("Разрешить открытие сайта","Allow website launch"),
+            "visual"=>T("Разрешить показ выбранного окна","Allow sharing selected window"),
+            "coordinate"=>T("Разрешить показ и действия по изображению","Allow sharing and image actions"),
+            _=>T("Подготовить запуск из ChatGPT","Prepare start from ChatGPT")
+        };
         start.Content=LocalMode?T("Начать локально","Start local"):T("Начать сейчас","Start now");
         UpdateSelection();
     }
@@ -1028,12 +1161,15 @@ internal sealed class SemanticControlWindow : Window
             if(remoteArm&&!LocalMode&&SelectedLaunchUrl is { } url)StartLaunch(url);
             return;
         }
-        var targets=Mode is "window" or "windows" ? windows.SelectedItems.Cast<SemanticWindowBackend.Target>().ToArray() : [];
+        bool visual=Mode is "visual" or "coordinate",coordinate=Mode=="coordinate";
+        if(visual&&(!remoteArm||LocalMode||webOrigin is null))return;
+        var targets=Mode is "window" or "windows" or "visual" or "coordinate" ? windows.SelectedItems.Cast<SemanticWindowBackend.Target>().ToArray() : [];
         var screens=Mode=="monitor" && monitors.SelectedItem is SemanticMonitor one ? new[]{one} :
             Mode=="desktop" ? availableMonitors.ToArray() : [];
-        var scope=new SemanticScopeBackend(Mode,targets,screens);
-        var s=new Share(scope,LocalMode,!remoteArm);
+        var scope=new SemanticScopeBackend(visual?"window":Mode,targets,screens);
+        var s=new Share(scope,LocalMode,!remoteArm,visual,coordinate);
         if (!s.Scope.IsCurrent()) { s.Stop.Dispose(); status.Text=T("Область изменилась. Обнови список.","Scope changed. Refresh sources."); return; }
+        if(visual){s.FrameEnabled=true;s.FrameLease=new();}
         connectionHost?.Advance();
         Volatile.Write(ref share,s);
         if(!s.LocalVoice)
@@ -1246,7 +1382,9 @@ internal sealed class SemanticControlWindow : Window
         {
             using var client=SemanticWebAgent.NewClient();
             var binding=webDevice??throw new InvalidOperationException("Device link required.");
-            var grant=await PersistentDeviceClient.ArmAsync(client,binding,relay,epoch,()=>host.Epoch,s.Stop.Token);
+            var grant=s.Visual?
+                await PersistentDeviceClient.ArmVisualAsync(client,binding,relay,s.CoordinateEnabled,epoch,()=>host.Epoch,s.Stop.Token):
+                await PersistentDeviceClient.ArmAsync(client,binding,relay,epoch,()=>host.Epoch,s.Stop.Token);
             if(!ReferenceEquals(share,s)||host.Epoch!=epoch||s.Stop.IsCancellationRequested)
             {
                 try
@@ -1300,7 +1438,9 @@ internal sealed class SemanticControlWindow : Window
     private void SetFrameEnabled(Share s,bool enabled)
     {
         if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested||!s.Active||s.LocalVoice)return;
+        if(s.Visual&&!enabled){Interlocked.Exchange(ref s.CoordinateWitness,null);Revoke(T("Показ окна остановлен; подготовь новый сеанс.","Window sharing stopped; prepare a new session."));return;}
         if(s.FrameEnabled==enabled)return;
+        Interlocked.Exchange(ref s.CoordinateWitness,null);
         s.FrameEnabled=false;
         Interlocked.Increment(ref s.FrameEpoch);
         var old=s.FrameLease;s.FrameLease=null;
@@ -1516,11 +1656,11 @@ internal sealed class SemanticControlWindow : Window
             return SemanticPipeEndpoint.Error("target_changed");
         }
         if (req.Op == "status") return new {ok=true,status=s.Active?"active":"armed",pending=!s.Active,busy=s.Busy,mode=s.Scope.Mode,
-            assistant=s.LocalVoice?"local_voice":"chatgpt",frameEnabled=s.FrameEnabled,scrollAllowed=s.Active};
+            assistant=s.LocalVoice?"local_voice":"chatgpt",frameEnabled=s.FrameEnabled,coordinateEnabled=s.Visual&&s.CoordinateEnabled,capability=s.Visual?"visual-window":"window",scrollAllowed=s.Active};
         if(req.Op=="start")
         {
             if(!remote||s.LocalVoice)return SemanticPipeEndpoint.Error("remote_start_not_armed");
-            if(s.Active)return new {ok=true,status="active"};
+            Interlocked.Exchange(ref s.CoordinateWitness,null);if(s.Active)return new {ok=true,status="active"};
             s.Active=true;
             status.Text=T("Удалённый сеанс включён. Показ экрана выключен.","Remote control active. Screen sharing off.");
             UpdateButtons();
@@ -1528,6 +1668,7 @@ internal sealed class SemanticControlWindow : Window
         }
         if(!s.Active)return SemanticPipeEndpoint.Error("remote_start_required");
         if(remote&&s.LocalVoice)return SemanticPipeEndpoint.Error("local_voice_only");
+        if(req.Op!="frame"&&req.Op!="coordinate")Interlocked.Exchange(ref s.CoordinateWitness,null);
         if(req.Op=="report")
         {
             if(!remote||s.LocalVoice||req.Text is null||req.Kind is null)return SemanticPipeEndpoint.Error("report_not_allowed");
@@ -1536,10 +1677,17 @@ internal sealed class SemanticControlWindow : Window
             PublishReport(s,label,req.Text);
             return new {ok=true,status="reported"};
         }
-        if (s.Busy || NativeBusy) return SemanticPipeEndpoint.Error("busy");
+        if (s.Busy || NativeBusy)
+        {
+            if(req.Op is "coordinate" or "frame")Interlocked.Exchange(ref s.CoordinateWitness,null);
+            return SemanticPipeEndpoint.Error("busy");
+        }
+        if(req.Op=="coordinate")return await CoordinateAsync(s,req,token);
         if (req.Op == "observe") return await ObserveAsync(s, token);
         if(req.Op=="frame")
         {
+            Interlocked.Exchange(ref s.CoordinateWitness,null);
+            if(req.WebJob is not null)return await WebVisualFrameAsync(s,req,token);
             if(s.LocalVoice||!s.FrameEnabled||s.FrameLease is not { } lease)return SemanticPipeEndpoint.Error("frame_disabled");
             long epoch=Interlocked.Read(ref s.FrameEpoch);
             s.Busy=true; UpdateButtons();
@@ -1572,6 +1720,74 @@ internal sealed class SemanticControlWindow : Window
         return await ActAsync(s, req, token);
     }
 
+    private async Task<object> WebVisualFrameAsync(Share s,SemanticRequest req,CancellationToken token)
+    {
+        if(!s.Visual||s.LocalVoice||!s.Active||!s.FrameEnabled||s.FrameLease is not { } lease||
+            req.WebFrameKey is not { } key||req.WebLease is not { } webLease||req.WebJob is not { } webJob||
+            s.Scope.Mode!="window"||s.Scope.Targets.Count!=1)
+            return SemanticPipeEndpoint.Error("frame_disabled");
+        long epoch=Interlocked.Read(ref s.FrameEpoch);
+        marker?.Close();marker=null;lastMarkerPoint=null;
+        s.Busy=true;UpdateButtons();
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token,lease.Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(14));
+        bool Current()=>ReferenceEquals(Volatile.Read(ref share),s)&&!limit.IsCancellationRequested&&
+            !s.Stop.IsCancellationRequested&&s.Active&&s.FrameEnabled&&s.Visual&&epoch==Interlocked.Read(ref s.FrameEpoch)&&s.Scope.IsCurrent();
+        try
+        {
+            var captured=await SemanticFrameCapture.CaptureCoordinateAsync(s.Scope,Current,s.CoordinateEnabled,limit.Token);
+            if(!Current())return SemanticPipeEndpoint.Error("access_revoked");
+            var result=System.Text.Json.JsonSerializer.SerializeToElement(captured.Response);
+            if(!result.TryGetProperty("ok",out var ok)||!ok.GetBoolean())return captured.Response;
+            var f=result.GetProperty("frame");
+            var metadata=new FrameEnvelope.Metadata(f.GetProperty("frame_id").GetString()!,f.GetProperty("width").GetInt32(),f.GetProperty("height").GetInt32(),
+                f.GetProperty("sourceWidth").GetInt32(),f.GetProperty("sourceHeight").GetInt32(),f.GetProperty("expiresInSeconds").GetInt32(),f.GetProperty("capturedAtUnixMs").GetInt64(),f.GetProperty("mimeType").GetString()!);
+            byte[] png=Convert.FromBase64String(f.GetProperty("data").GetString()!);
+            FrameEnvelope.Reply sealedFrame;
+            try
+            {
+                if(!Current())return SemanticPipeEndpoint.Error("access_revoked");
+                sealedFrame=FrameEnvelope.Seal(key,webLease,webJob,metadata,png);
+            }
+            finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(png);}
+            if(!Current()||s.CoordinateEnabled&&(captured.Witness is null||!captured.Witness.Fresh))
+                return SemanticPipeEndpoint.Error("frame_expired");
+            Interlocked.Exchange(ref s.CoordinateWitness,captured.Witness);
+            return sealedFrame;
+        }
+        catch(OperationCanceledException){return SemanticPipeEndpoint.Error("frame_interrupted");}
+        catch(Exception){return SemanticPipeEndpoint.Error("frame_failed");}
+        finally{s.Busy=false;if(!closed)UpdateButtons();}
+    }
+
+    private async Task<object> CoordinateAsync(Share s,SemanticRequest req,CancellationToken token)
+    {
+        // Consume on every attempt, including denied or stale. No reuse after await.
+        var witness=Interlocked.Exchange(ref s.CoordinateWitness,null);
+        if(witness is null||req.Coordinate is not { } request||req.WebJob is null||req.WebLease is null||
+            !s.Visual||!s.CoordinateEnabled||!s.Active||s.LocalVoice||!s.FrameEnabled||
+            s.FrameLease is not { } lease||s.Scope.Mode!="window"||s.Scope.Targets.Count!=1)
+            return SemanticPipeEndpoint.Error("coordinate_disabled");
+        long epoch=Interlocked.Read(ref s.FrameEpoch);
+        marker?.Close();marker=null;lastMarkerPoint=null;
+        s.Busy=true;UpdateButtons();
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token,lease.Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(12));
+        bool Current()=>ReferenceEquals(Volatile.Read(ref share),s)&&!limit.IsCancellationRequested&&
+            !s.Stop.IsCancellationRequested&&s.Active&&s.FrameEnabled&&s.CoordinateEnabled&&epoch==Interlocked.Read(ref s.FrameEpoch)&&s.Scope.IsCurrent();
+        try
+        {
+            string outcome=await BackgroundCoordinateBackend.DispatchAsync(witness,request,Current,limit.Token,work=>RunNative(work).WaitAsync(limit.Token));
+            if(!Current())outcome="outcome_unknown";
+            s.Controls=[];controls.ItemsSource=null;value.Clear();
+            if(outcome is "outcome_unknown" or "partial_cancelled" or "dispatched_unverified_scope_changed" or "target_changed")
+                RevokeIf(s,T("Действие не подтверждено; доступ отозван. Не повторяй автоматически.","Coordinate outcome unknown; access revoked. Do not retry."));
+            return new{ok=outcome=="dispatched_unverified",status=outcome,mustObserveAgain=true,retry=false};
+        }
+        catch(Exception){RevokeIf(s,T("Действие прервано; не повторяй автоматически.","Coordinate action interrupted; do not retry."));return new{ok=false,status="outcome_unknown",mustObserveAgain=true,retry=false};}
+        finally{s.Busy=false;if(!closed)UpdateButtons();}
+    }
+
     private async Task<object> ObserveAsync(Share s, CancellationToken token)
     {
         s.Busy = true; UpdateButtons();
@@ -1599,7 +1815,7 @@ internal sealed class SemanticControlWindow : Window
     {
         if (share is not { Busy: false, Active:true } s || NativeBusy || controls.SelectedItem is not SemanticWindowBackend.Control c ||
             kinds.SelectedItem is not string kind || !c.Actions.Contains(kind)) return;
-        var text = kind == "set_text" ? value.Text : null;
+        var text = kind is "set_text" or MultilineTextPolicy.Kind ? value.Text : null;
         var args = new Dictionary<string, string> { ["op"] = "action", ["ref"] = c.Ref, ["kind"] = kind };
         if (text is not null) args["text"] = text;
         var req = SemanticRequest.Parse(System.Text.Json.JsonSerializer.Serialize(args));
@@ -1675,7 +1891,7 @@ internal sealed class SemanticControlWindow : Window
         {
             connectionHost?.Advance();
             Volatile.Write(ref share,null);
-            old.Active=false;old.FrameEnabled=false;Interlocked.Increment(ref old.FrameEpoch);
+            old.Active=false;old.FrameEnabled=false;Interlocked.Exchange(ref old.CoordinateWitness,null);Interlocked.Increment(ref old.FrameEpoch);
             old.Stop.Cancel(); // Any provider call already dispatched may finish; never retry it.
             if(old.FrameLease is { } lease){lease.Cancel();lease.Dispose();old.FrameLease=null;}
             old.Voice?.Stop();old.Voice?.Dispose();old.Voice=null;

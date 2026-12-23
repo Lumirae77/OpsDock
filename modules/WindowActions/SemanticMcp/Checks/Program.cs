@@ -25,8 +25,6 @@ static class Checks
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}
             """);
         Expect(response!.RootElement.GetProperty("result").GetProperty("protocolVersion").GetString() == "2025-11-25", "initialize");
-        string? guidance=response.RootElement.GetProperty("result").GetProperty("instructions").GetString();
-        Expect(guidance is {Length: >0 and <=512} && guidance.Contains("OS accepted is not loaded"),"bounded launch instructions");
         Expect(await Request(relay, """{"jsonrpc":"2.0","method":"notifications/initialized"}""") is null, "initialized silent");
     }
 
@@ -49,7 +47,7 @@ static class Checks
         using var list = await Request(fake, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
         var names = list!.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(tool => tool.GetProperty("name").GetString()).ToArray();
-        Expect(names.SequenceEqual(new[]{"semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_report","semantic_open_url","semantic_stop"}), "nine tools");
+        Expect(names.SequenceEqual(new[]{"semantic_status","semantic_start","semantic_observe","semantic_frame","semantic_point","semantic_action","semantic_write_empty_editor","semantic_report","semantic_open_url","semantic_stop"}), "ten tools");
         using var status = await Request(fake, """{"jsonrpc":"2.0","id":"status","method":"tools/call","params":{"name":"semantic_status","arguments":{}}}""");
         Expect(calls.Count == 1 && calls[0].Op == "status", "status dispatch");
         Expect(status!.RootElement.GetProperty("id").GetString() == "status", "string id");
@@ -77,7 +75,11 @@ static class Checks
         using var launch=await Request(fake,"""{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"https://www.youtube.com/"}}}""");
         Expect(calls[^1]==new PipeRequest("open_url",Url:"https://www.youtube.com/"),"exact launch-only URL dispatch");
         Expect(Encoding.UTF8.GetString(SemanticPipeClient.EncodeRequest(calls[^1]))=="""{"op":"open_url","url":"https://www.youtube.com/"}""","only URL on launch request");
+        using var multiline=await Request(fake,JsonSerializer.Serialize(new{jsonrpc="2.0",id=43,method="tools/call",@params=new{name="semantic_write_empty_editor",arguments=new{@ref="abc",text="int main() {\n\treturn 0;\n}\n"}}}));
+        Expect(calls[^1]==new PipeRequest("action","abc","write_empty_editor","int main() {\n\treturn 0;\n}\n"),"dedicated multiline tool exact wire");
         var count = calls.Count;
+        await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_action","arguments":{"ref":"abc","kind":"write_empty_editor","text":"x"}}}""",-32602);
+        await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_write_empty_editor","arguments":{"ref":"abc","text":"x","overwrite":true}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"https://www.youtube.com/?x=1"}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"https://music.yandex.ru/","ref":"a"}}}""",-32602);
         await ExpectError(fake,"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"semantic_open_url","arguments":{"url":"file:///C:/test"}}}""",-32602);

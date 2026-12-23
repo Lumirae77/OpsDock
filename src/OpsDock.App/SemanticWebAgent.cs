@@ -59,13 +59,18 @@ internal sealed class SemanticWebAgent
         if(!Token(id)||job.GetProperty("lease").GetString()!=lease||job.GetProperty("state").GetString()!="taken"||
             consumed.Count>=1024||!consumed.Add(id!))throw new InvalidDataException("Invalid or repeated job.");
         var payload=job.GetProperty("request").GetRawText();
-        if(payload.Length>16384)throw new InvalidDataException("Request oversized.");
-        var request=SemanticRequest.Parse(payload);
-        if(request is null||request.Op=="frame")throw new InvalidDataException("Invalid or disabled request.");
+        if(Encoding.UTF8.GetByteCount(payload)>MultilineTextPolicy.MaxWire)throw new InvalidDataException("Request oversized.");
+        var request=SemanticRequest.ParseWeb(payload,lease,id!);
+        if(request is null)throw new InvalidDataException("Invalid or disabled request.");
         return (id!,request with {SessionEpoch=epoch});
     }
     private async Task Complete(string id,object result,CancellationToken ct)
     {
+        var encoded=JsonSerializer.SerializeToElement(result);
+        // Defense in depth: no legacy/local plaintext or plural frames leave the machine.
+        if(encoded.TryGetProperty("frames",out _)||
+            (encoded.TryGetProperty("frame",out _)&&result is not FrameEnvelope.Reply))
+            throw new InvalidDataException("Web frame was not sealed.");
         if(JsonSerializer.SerializeToUtf8Bytes(result).Length>262144)throw new InvalidDataException("Result oversized.");
         using var response=await PostAsync(new{op="complete",lease,id,response=result},ct).ConfigureAwait(false);
         if(!response.RootElement.TryGetProperty("ok",out var ok)||ok.ValueKind!=JsonValueKind.True)
@@ -128,3 +133,4 @@ internal sealed class SemanticWebAgent
         AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false
     }){Timeout=Timeout.InfiniteTimeSpan};
 }
+

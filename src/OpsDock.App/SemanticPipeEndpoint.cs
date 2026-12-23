@@ -11,9 +11,40 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
 {
     // Server-side stamp only; never accepted from JSON.
     internal long SessionEpoch { get; init; }
+    internal BackgroundCoordinateRequest? Coordinate {get;init;}
+    // Trusted context stamped by SemanticWebAgent only, never from a pipe or MCP caller.
+    internal string? WebLease {get;init;}
+    internal string? WebJob {get;init;}
+    internal string? WebFrameKey {get;init;}
+    internal static SemanticRequest? ParseWeb(string json,string lease,string job)
+    {
+        static bool Opaque(string x)=>x is {Length:64}&&x.All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9');
+        if(!Opaque(lease)||!Opaque(job))return null;
+        try
+        {
+            using var doc=JsonDocument.Parse(json,new JsonDocumentOptions{MaxDepth=4});
+            var e=doc.RootElement;
+            if(e.ValueKind!=JsonValueKind.Object)return null;
+            if(e.TryGetProperty("op",out var op)&&op.ValueKind==JsonValueKind.String&&op.GetString()=="frame")
+            {
+                if(e.EnumerateObject().Count()!=2||!e.TryGetProperty("frame_key",out var key)||key.ValueKind!=JsonValueKind.String)return null;
+                string? encoded=key.GetString();
+                if(encoded is null||encoded.Length>684)return null;
+                byte[] spki=Convert.FromBase64String(encoded);
+                if(spki.Length>512||Convert.ToBase64String(spki)!=encoded)return null;
+                using RSA rsa=RSA.Create();rsa.ImportSubjectPublicKeyInfo(spki,out int used);
+                if(used!=spki.Length||rsa.KeySize!=2048||!rsa.ExportSubjectPublicKeyInfo().SequenceEqual(spki)||
+                    !rsa.ExportParameters(false).Exponent!.SequenceEqual(new byte[]{1,0,1}))return null;
+                return new("frame"){WebLease=lease,WebJob=job,WebFrameKey=encoded};
+            }
+            var req=Parse(json);
+            return req is null||req.Op=="frame"?null:req with{WebLease=lease,WebJob=job};
+        }
+        catch(Exception ex) when(ex is JsonException or InvalidOperationException or FormatException or CryptographicException or ArgumentException){return null;}
+    }
 
     internal static readonly string[] Kinds =
-        ["invoke", "toggle", "select", "expand", "collapse", "scroll_up", "scroll_down", "set_text"];
+        ["invoke", "toggle", "select", "expand", "collapse", "scroll_up", "scroll_down", "set_text", MultilineTextPolicy.Kind];
 
     private static readonly string[] ReportKinds = ["message", "question", "clarification", "action"];
 
@@ -23,6 +54,8 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
         {
             using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 4 });
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if(doc.RootElement.TryGetProperty("op",out var coordinateOp)&&coordinateOp.ValueKind==JsonValueKind.String&&coordinateOp.GetString()=="coordinate")
+                return BackgroundCoordinateRequest.Parse(doc.RootElement) is { } coordinate?new SemanticRequest("coordinate"){Coordinate=coordinate}:null;
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var item in doc.RootElement.EnumerateObject())
             {
@@ -47,7 +80,12 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
                 !fields.TryGetValue("kind", out var kind) || !Kinds.Contains(kind) ||
                 !ValidReference(reference)) return null;
             fields.TryGetValue("text", out var text);
-            if (kind == "set_text" ? text is null || !ValidText(text) : text is not null) return null;
+            if (kind == MultilineTextPolicy.Kind)
+            {
+                if (!MultilineTextPolicy.IsValid(text) ||
+                    Encoding.UTF8.GetByteCount(json) > MultilineTextPolicy.MaxWire) return null;
+            }
+            else if (kind == "set_text" ? text is null || !ValidText(text) : text is not null) return null;
             return new(op, reference, kind, text);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
@@ -192,7 +230,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
                             using var work = protectedResponse ?
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token, authorization) :
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" => 27, "observe" or "frame" => 15, "open_url" => 12, _ => 4 }));
+                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" or "coordinate" => 27, "observe" or "frame" => 15, "open_url" => 12, _ => 4 }));
                             try { response = await handler(request, work.Token).WaitAsync(work.Token).ConfigureAwait(false); }
                             catch (OperationCanceledException) { response = Error("timed_out_or_revoked"); }
                             catch (Exception) { response = Error("operation_failed"); }

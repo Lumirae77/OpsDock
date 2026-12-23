@@ -15,7 +15,7 @@ Check(SemanticRequest.Parse("""{"op":"open_url","url":"https://www.youtube.com/"
 Check(SemanticRequest.Parse("""{"op":"open_url","url":"https://music.yandex.ru/"}""") is {Op:"open_url",Url:"https://music.yandex.ru/"},"open exact Yandex Music");
 foreach(var badUrl in new[]{"""{"op":"open_url","url":"https://www.youtube.com/?x=1"}""","""{"op":"open_url","url":"http://www.youtube.com/"}""","""{"op":"open_url","url":"https://www.youtube.com/","ref":"a"}""","""{"op":"action","ref":"a","kind":"invoke","url":"https://www.youtube.com/"}""","""{"op":"status","url":"https://www.youtube.com/"}"""})
     Check(SemanticRequest.Parse(badUrl) is null,"reject launch shape or URL");
-foreach (string k in SemanticRequest.Kinds.Where(k => k != "set_text"))
+foreach (string k in SemanticRequest.Kinds.Where(k => k != "set_text" && k != MultilineTextPolicy.Kind))
     Check(SemanticRequest.Parse($"{{\"op\":\"action\",\"ref\":\"c-1\",\"kind\":\"{k}\"}}")?.Kind == k,k);
 Check(SemanticRequest.Parse("{\"op\":\"action\",\"ref\":\"c-1\",\"kind\":\"set_text\",\"text\":\"Привет 🌙\"}")?.Text == "Привет 🌙","valid Unicode text");
 Check(SemanticRequest.Parse("{\"op\":\"point\",\"ref\":\"c-1\"}")?.Op=="point","point");
@@ -48,6 +48,25 @@ foreach (var bad in new[]
     "{\"op\":\"action\",\"ref\":\"a\",\"kind\":\"invoke\",\"extra\":\"yes\"}"
 })
     Check(SemanticRequest.Parse(bad) is null, "reject " + bad);
+string code = "int main() {\n\treturn 0;\n}\n";
+string EditorWire(string value) => JsonSerializer.Serialize(new{op="action", @ref="doc-1", kind=MultilineTextPolicy.Kind, text=value});
+Check(SemanticRequest.Parse(EditorWire(code))?.Text == code, "multiline pipe exact text");
+foreach (string bad in new[] {"", "a\0b", "a\rb", "a\u202eb", "a\U000e0001b", "a\u2028b", new string('x',4097), new string('界',2731)})
+    Check(SemanticRequest.Parse(EditorWire(bad)) is null, "reject malformed multiline");
+Check(SemanticRequest.Parse("""{"op":"action","ref":"a","kind":"write_empty_editor"}""") is null,"multiline requires text");
+Check(SemanticRequest.Parse("""{"op":"action","ref":"a","kind":"write_empty_editor","text":"x","text":"y"}""") is null,"multiline duplicate rejected");
+Check(SemanticRequest.Parse("""{"op":"action","ref":"a","kind":"write_empty_editor","text":"x","overwrite":"yes"}""") is null,"no overwrite parameter");
+Check(SemanticRequest.Parse(EditorWire(new string('а',4096))) is null,"encoded wire cap despite valid UTF8 length");
+Check(MultilineTextPolicy.CheckEmpty(()=>true,n=>n==1?"":null)=="empty","bounded emptiness");
+Check(MultilineTextPolicy.CheckEmpty(()=>true,n=>"x")=="editor_not_empty","existing text denied");
+Check(MultilineTextPolicy.CheckEmpty(()=>true,n=>null)=="editor_unverified","unknown content denied");
+Check(MultilineTextPolicy.CheckEmpty(()=>false,n=>throw new Exception("stale read"))=="target_changed","stale denied before read");
+bool current=true;
+Check(MultilineTextPolicy.CheckEmpty(()=>current,n=>{current=false;return "";})=="target_changed","Stop/change during read denies");
+Check(MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code.Replace("\n","\r\n")),"CRLF equivalent exact receipt");
+Check(!MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code.TrimEnd()),"final newline not ignored");
+Check(!MultilineTextPolicy.VerifyReceipt(code,()=>true,n=>code+"x"),"extra contents not ignored");
+Check(!MultilineTextPolicy.VerifyReceipt(code,()=>false,n=>throw new Exception("stale readback")),"no readback after revoked");
 async Task<string?> Read(string a, int max=32) =>
     await SemanticPipeEndpoint.ReadLineAsync(new MemoryStream(Encoding.UTF8.GetBytes(a)),max,CancellationToken.None);
 Check(await Read("abc\n") == "abc","wire line");
