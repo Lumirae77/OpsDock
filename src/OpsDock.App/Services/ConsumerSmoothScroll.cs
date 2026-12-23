@@ -51,6 +51,14 @@ public static class ConsumerSmoothScroll
         return (next, (speed - pull * impulse * dt) * retain);
     }
 
+    private static bool UsesPixelOffsets(ScrollViewer viewer)
+    {
+        if (!viewer.CanContentScroll) return true;
+        // Only pixel-mode item hosts: logical-item offsets must never be treated as DIPs.
+        return viewer.TemplatedParent is ItemsControl items &&
+               VirtualizingPanel.GetScrollUnit(items) == ScrollUnit.Pixel;
+    }
+
     private sealed class Motion : IDisposable
     {
         private readonly ScrollViewer viewer;
@@ -77,7 +85,7 @@ public static class ConsumerSmoothScroll
         {
             int lines = SystemParameters.WheelScrollLines;
             if (eventArgs.Handled || eventArgs.Delta == 0 || lines == 0 || !viewer.IsVisible ||
-                viewer.CanContentScroll || viewer.ScrollableHeight < 1 ||
+                !UsesPixelOffsets(viewer) || viewer.ScrollableHeight < 1 ||
                 !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast ||
                 (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0 ||
                 !IsNearest(viewer, eventArgs.OriginalSource as DependencyObject)) return;
@@ -91,7 +99,7 @@ public static class ConsumerSmoothScroll
             if (moving) return;
             shown = viewer.VerticalOffset;
             moving = true;
-            if (viewer.Content is FrameworkElement element && element.RenderTransform.Value.IsIdentity)
+            if (!viewer.CanContentScroll && viewer.Content is FrameworkElement element && element.RenderTransform.Value.IsIdentity)
             {
                 surface = element;
                 hadLocalTransform = element.ReadLocalValue(UIElement.RenderTransformProperty) != DependencyProperty.UnsetValue;

@@ -32,7 +32,7 @@ internal static class ScopedCoordinateInput
     }
     private const uint Move=0x200,Down=0x201,Up=0x202,Double=0x203,Wheel=0x20a,CancelMode=0x1f;
     internal static string Run(Witness witness,Request request,IEndpoint endpoint,Func<bool> frameCurrent,
-        Func<bool> grantCurrent,CancellationToken cancel)
+        Func<bool> grantCurrent,CancellationToken cancel,Func<Point,Func<bool>,string?>? semanticClick=null)
     {
         // Every attempt consumes one local witness. No stale/replay path.
         if(!witness.Take()||request.FrameId!=witness.Id||!witness.Contains(request.Start)||
@@ -43,6 +43,19 @@ internal static class ScopedCoordinateInput
         if(request.Kind==Kind.Scroll?(request.Wheel is < -3 or > 3 or 0):request.Wheel!=0)return "not_dispatched:invalid_request";
         if(request.Kind==Kind.Drag&&(!witness.Contains(request.End)||request.End==request.Start))return "not_dispatched:invalid_request";
         if(!frameCurrent())return "not_dispatched:frame_expired";
+        // The optional selected-root semantic route is considered only for Click.
+        // Null explicitly means no dispatch attempt; any other receipt is terminal.
+        // Never retry using native messages after a provider call or uncertain error.
+        if(request.Kind==Kind.Click&&semanticClick is not null)
+        {
+            string? semantic;
+            try { semantic=semanticClick(request.Start,()=>Gate()&&frameCurrent()); }
+            catch(Exception) { return "outcome_unknown"; }
+            if(semantic is not null)return semantic;
+            if(cancel.IsCancellationRequested||!grantCurrent())return "not_dispatched:access_revoked";
+            if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
+            if(!frameCurrent())return "not_dispatched:frame_expired";
+        }
         var first=endpoint.Resolve(request.Start);
         if(first is null)return "not_dispatched:input_blocked";
         var initial=first.Value;
@@ -151,6 +164,15 @@ internal static class ScopedCoordinateInput
                 Client(root,out var box)&&box==rootClient&&
                 DwmGetWindowAttribute(root,9,out var currentCapture,Marshal.SizeOf<Box>())==0&&currentCapture==capture&&MonitorGeometry(root,out nint currentMonitor,out var currentBounds)&&
                 currentMonitor==monitor&&currentBounds==monitorBounds&&NoPhysicalButton();
+        }
+        // Geometry-only mapping for root-local UIA; does not query the global hit-test
+        // or use/reposition the physical cursor. Same captured client and DPI checks.
+        internal Point? SemanticPoint(Point framePoint)
+        {
+            using var context=PhysicalDpi.TryEnter();
+            if(context is null||!IsCurrent()||framePoint.X<0||framePoint.Y<0||framePoint.X>=Width||framePoint.Y>=Height)return null;
+            var p=new NativePoint{X=checked(capture.Left+framePoint.X),Y=checked(capture.Top+framePoint.Y)};
+            return rootClient.Contains(p)?new Point(p.X,p.Y):null;
         }
         public Route? Resolve(Point framePoint)
         {

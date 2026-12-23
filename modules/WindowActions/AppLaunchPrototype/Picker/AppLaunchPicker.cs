@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using OpsDock.AppLaunchPrototype.Windows;
 namespace OpsDock.AppLaunchPrototype.Picker;
 
@@ -10,8 +11,8 @@ public sealed class AppLaunchPicker:UserControl
     private readonly ILocalAppInventory catalog;
     private readonly Func<string,CancellationToken,Task<AppStatus>> prepare;
     private readonly Action stop;
-    private readonly TextBox search=new(){MinHeight=30};
-    private readonly ListBox list=new(){MinHeight=90,MaxHeight=220};
+    private readonly TextBox search=new(){MinHeight=36};
+    private readonly ListBox list=new(){MinHeight=90,MaxHeight=260};
     private readonly Button load=new(){Content="Обновить список"};
     private readonly Button arm=new(){Content="Подготовить запуск",IsEnabled=false};
     private readonly Button cancel=new(){Content="Стоп",IsEnabled=false};
@@ -21,7 +22,12 @@ public sealed class AppLaunchPicker:UserControl
     public AppLaunchPicker(ILocalAppInventory catalog,Func<string,CancellationToken,Task<AppStatus>> prepare,Action stop)
     {
         this.catalog=catalog;this.prepare=prepare;this.stop=stop;
-        var panel=new StackPanel{Margin=new Thickness(10)};
+        var panel=new StackPanel{Margin=new Thickness(0,8,0,4)};
+        AutomationProperties.SetName(search,"Поиск по названию приложения");
+        AutomationProperties.SetName(list,"Доступные приложения");
+        search.Margin=new Thickness(0,4,0,6);list.Margin=new Thickness(0,6,0,8);
+        status.Margin=new Thickness(0,8,0,0);
+        status.SetResourceReference(TextBlock.ForegroundProperty,"SecondaryTextBrush");
         panel.Children.Add(new TextBlock{Text="Открыть приложение один раз",FontWeight=FontWeights.SemiBold});
         panel.Children.Add(new TextBlock{Text="Поиск по названию"});
         panel.Children.Add(search);panel.Children.Add(load);panel.Children.Add(list);

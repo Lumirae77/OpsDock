@@ -298,35 +298,52 @@
             <Path Data="M 0,7 Q 90,100 180,17 Q 270,100 360,17 Q 450,100 540,17 Q 630,100 720,17 Q 810,100 900,7" Stroke="#F3C67C" StrokeThickness="1.6"/>
             <Path Data="M 49,40 l0,11 M 90,54 l0,12 M 132,41 l0,11 M 226,43 l0,11 M 270,57 l0,12 M 312,43 l0,11 M 408,43 l0,11 M 450,57 l0,12 M 492,43 l0,11 M 588,43 l0,11 M 630,57 l0,12 M 672,43 l0,11 M 768,43 l0,11 M 810,54 l0,12 M 852,40 l0,11" Stroke="#E6D39E" StrokeThickness="1.3"/>
             <Ellipse Canvas.Left="41" Canvas.Top="45" Width="16" Height="21" Fill="#36FFD67D"/>
+            <Ellipse Canvas.Left="36" Canvas.Top="43" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FFD77A" Offset="0"/><GradientStop Color="#35FFD77A" Offset=".52"/><GradientStop Color="#00FFD77A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="45" Canvas.Top="51" Width="8" Height="13" Fill="#FFD77A"/>
             <Ellipse Canvas.Left="82" Canvas.Top="61" Width="16" Height="22" Fill="#3663E6CB"/>
+            <Ellipse Canvas.Left="77" Canvas.Top="59" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B063E6CB" Offset="0"/><GradientStop Color="#3563E6CB" Offset=".52"/><GradientStop Color="#0063E6CB" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="86" Canvas.Top="67" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="119" Canvas.Top="44" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FF99A2" Offset="0"/><GradientStop Color="#35FF99A2" Offset=".52"/><GradientStop Color="#00FF99A2" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="128" Canvas.Top="52" Width="8" Height="13" Fill="#FF99A2"/>
+            <Ellipse Canvas.Left="213" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FFD77A" Offset="0"/><GradientStop Color="#35FFD77A" Offset=".52"/><GradientStop Color="#00FFD77A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="222" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="257" Canvas.Top="61" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B063E6CB" Offset="0"/><GradientStop Color="#3563E6CB" Offset=".52"/><GradientStop Color="#0063E6CB" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="266" Canvas.Top="69" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="299" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0F8AAB0" Offset="0"/><GradientStop Color="#35F8AAB0" Offset=".52"/><GradientStop Color="#00F8AAB0" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="308" Canvas.Top="54" Width="8" Height="13" Fill="#F8AAB0"/>
+            <Ellipse Canvas.Left="395" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FFE2A3" Offset="0"/><GradientStop Color="#35FFE2A3" Offset=".52"/><GradientStop Color="#00FFE2A3" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="404" Canvas.Top="54" Width="8" Height="13" Fill="#FFE2A3"/>
+            <Ellipse Canvas.Left="437" Canvas.Top="61" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B084F8DC" Offset="0"/><GradientStop Color="#3584F8DC" Offset=".52"/><GradientStop Color="#0084F8DC" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="446" Canvas.Top="69" Width="8" Height="13" Fill="#84F8DC"/>
+            <Ellipse Canvas.Left="479" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0F8AAB0" Offset="0"/><GradientStop Color="#35F8AAB0" Offset=".52"/><GradientStop Color="#00F8AAB0" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="488" Canvas.Top="54" Width="8" Height="13" Fill="#F8AAB0"/>
+            <Ellipse Canvas.Left="575" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FFD77A" Offset="0"/><GradientStop Color="#35FFD77A" Offset=".52"/><GradientStop Color="#00FFD77A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="584" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="617" Canvas.Top="61" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B063E6CB" Offset="0"/><GradientStop Color="#3563E6CB" Offset=".52"/><GradientStop Color="#0063E6CB" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="626" Canvas.Top="69" Width="8" Height="13" Fill="#63E6CB"/>
+            <Ellipse Canvas.Left="659" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FF99A2" Offset="0"/><GradientStop Color="#35FF99A2" Offset=".52"/><GradientStop Color="#00FF99A2" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="668" Canvas.Top="54" Width="8" Height="13" Fill="#FF99A2"/>
+            <Ellipse Canvas.Left="755" Canvas.Top="46" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0FFD77A" Offset="0"/><GradientStop Color="#35FFD77A" Offset=".52"/><GradientStop Color="#00FFD77A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="764" Canvas.Top="54" Width="8" Height="13" Fill="#FFD77A"/>
+            <Ellipse Canvas.Left="797" Canvas.Top="58" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B084F8DC" Offset="0"/><GradientStop Color="#3584F8DC" Offset=".52"/><GradientStop Color="#0084F8DC" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="806" Canvas.Top="66" Width="8" Height="13" Fill="#84F8DC"/>
+            <Ellipse Canvas.Left="839" Canvas.Top="43" Width="26" Height="29" Opacity=".82"><Ellipse.Fill><RadialGradientBrush GradientOrigin=".5,.5"><GradientStop Color="#B0F8AAB0" Offset="0"/><GradientStop Color="#35F8AAB0" Offset=".52"/><GradientStop Color="#00F8AAB0" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Ellipse Canvas.Left="848" Canvas.Top="51" Width="8" Height="13" Fill="#F8AAB0"/>
           </Canvas>
         </Viewbox>
         <!-- Editorial evergreen silhouette, frosted branch contours, warm gold star and baubles. -->
-        <Viewbox Width="196" Height="242" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,9,10" Opacity=".97">
+        <Viewbox Width="208" Height="257" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,9,10" Opacity=".97">
           <Canvas Width="196" Height="242">
-            <Ellipse Canvas.Left="17" Canvas.Top="214" Width="160" Height="19" Fill="#4058D8CF"/>
+            <Ellipse Tag="Static" Canvas.Left="17" Canvas.Top="214" Width="160" Height="19" Fill="#4058D8CF"/>
+            <Ellipse Canvas.Left="9" Canvas.Top="30" Width="184" Height="192" Opacity=".65"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#4A65F2C2" Offset="0"/><GradientStop Color="#0065F2C2" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             <Path Data="M 88,195 L 108,195 112,222 85,222 Z" Fill="#A5775A" Stroke="#E1B980" StrokeThickness="1.5"/>
             <Path Data="M98,29 L134,83 118,80 151,122 132,117 176,174 151,169 191,207 Q98,221 5,207 L45,169 20,174 64,117 45,122 78,80 62,83 Z" Stroke="#8FE7CF" StrokeThickness="2">
               <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#36B690" Offset="0"/><GradientStop Color="#11735C" Offset=".55"/><GradientStop Color="#123A42" Offset="1"/></LinearGradientBrush></Path.Fill>
             </Path>
             <Path Data="M98,30 L63,83 84,77 58,116 79,110 34,167 60,158 22,199 M98,30 L133,83 112,77 141,116 117,110 162,167 137,158 175,199" Stroke="#78D7BE" StrokeThickness="2" StrokeLineJoin="Round" Opacity=".67"/>
-            <Path Data="M77,82 Q98,94 119,81 M61,121 Q99,144 138,121 M43,168 Q99,194 157,167" Stroke="#FFE0A0" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-            <Path Data="M98,4 L102,17 116,17 104,25 109,38 98,30 87,38 92,25 80,17 94,17 Z" Fill="#F8D490" Stroke="#FFF1C7" StrokeThickness="1.2"/>
+            <Path Tag="TreeRibbon" Data="M77,82 Q98,94 119,81 M61,121 Q99,144 138,121 M43,168 Q99,194 157,167" Stroke="#FFE0A0" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Ellipse Canvas.Left="64" Canvas.Top="-6" Width="68" Height="62" Opacity=".9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#E8FFD77A" Offset="0"/><GradientStop Color="#4CFFCF69" Offset=".45"/><GradientStop Color="#00FFD77A" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
+            <Path Tag="TreeStar" Data="M98,4 L102,17 116,17 104,25 109,38 98,30 87,38 92,25 80,17 94,17 Z" Fill="#F8D490" Stroke="#FFF1C7" StrokeThickness="1.2"/>
             <Ellipse Canvas.Left="90" Canvas.Top="52" Width="13" Height="13" Fill="#FFC95B" Stroke="#FFF1C7" StrokeThickness="1"/>
             <Ellipse Canvas.Left="72" Canvas.Top="95" Width="10" Height="10" Fill="#FF777D"/>
             <Ellipse Canvas.Left="110" Canvas.Top="97" Width="12" Height="12" Fill="#8FEAD0"/>
@@ -336,6 +353,10 @@
             <Ellipse Canvas.Left="62" Canvas.Top="179" Width="12" Height="12" Fill="#FFD77A"/>
             <Ellipse Canvas.Left="113" Canvas.Top="181" Width="14" Height="14" Fill="#FF777D"/>
             <Ellipse Canvas.Left="151" Canvas.Top="187" Width="9" Height="9" Fill="#9FF8E4"/>
+            <Path Data="M69,74 Q79,70 87,73 M113,112 Q127,111 133,108 M42,165 Q58,162 68,158 M125,165 Q141,168 153,164 M25,198 Q46,198 53,191" Stroke="#DDFBFF" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".72"/>
+            <Ellipse Canvas.Left="96" Canvas.Top="74" Width="7" Height="7" Fill="#FFF6C5"/>
+            <Ellipse Canvas.Left="77" Canvas.Top="153" Width="8" Height="8" Fill="#FFA6B8"/>
+            <Ellipse Canvas.Left="129" Canvas.Top="192" Width="7" Height="7" Fill="#FFF1C7"/>
             <Path Data="M 36,210 Q54,211 69,209 M129,211 Q147,212 166,208" Stroke="#D4F8E8" StrokeThickness="2" Opacity=".65"/>
           </Canvas>
         </Viewbox>
@@ -343,11 +364,14 @@
         <Viewbox Width="173" Height="146" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="11,0,0,12">
           <Canvas Width="173" Height="146">
             <Ellipse Canvas.Left="4" Canvas.Top="126" Width="163" Height="14" Fill="#3854B5AF"/>
-            <Rectangle Canvas.Left="15" Canvas.Top="62" Width="82" Height="65" RadiusX="8" RadiusY="8" Fill="#E92B9E88" Stroke="#78E4CF" StrokeThickness="1.5"/>
-            <Rectangle Canvas.Left="81" Canvas.Top="90" Width="68" Height="40" RadiusX="6" RadiusY="6" Fill="#EBD65363" Stroke="#FFD7A1" StrokeThickness="1.5"/>
+            <Rectangle Canvas.Left="15" Canvas.Top="62" Width="82" Height="65" RadiusX="8" RadiusY="8" Stroke="#78E4CF" StrokeThickness="1.5"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#F34BCFB1" Offset="0"/><GradientStop Color="#EA187764" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+            <Rectangle Canvas.Left="81" Canvas.Top="90" Width="68" Height="40" RadiusX="6" RadiusY="6" Stroke="#FFD7A1" StrokeThickness="1.5"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FFF58C96" Offset="0"/><GradientStop Color="#EBA53A51" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+            <Rectangle Canvas.Left="118" Canvas.Top="46" Width="43" Height="42" RadiusX="6" RadiusY="6" Fill="#D96F9BD4" Stroke="#D6F1FF" StrokeThickness="1.4"/>
+            <Path Data="M118,58 H161 M139,46 V88" Stroke="#FFF0B7" StrokeThickness="2.7"/>
+            <Path Tag="GiftBow" Data="M139,46 C125,27 133,24 139,45 C149,25 158,31 139,46" Stroke="#FFF0B7" StrokeThickness="2.3" StrokeLineJoin="Round"/>
             <Path Data="M15,78 H97 M55,62 V127 M81,103 H149 M116,90 V130" Stroke="#EAC889" StrokeThickness="4"/>
-            <Path Data="M55,62 C17,36 36,25 55,61 C69,29 96,37 55,62 M116,90 C92,71 107,66 116,90 C127,70 143,72 116,90" Stroke="#F7D69A" StrokeThickness="3" StrokeLineJoin="Round"/>
-            <Path Data="M18,17 l0,29 M5,31 h26 M9,22 l18,18 M27,22 l-18,18 M151,16 v23 M140,27 h22" Stroke="#A7EDE4" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".8"/>
+            <Path Tag="GiftBow" Data="M55,62 C17,36 36,25 55,61 C69,29 96,37 55,62 M116,90 C92,71 107,66 116,90 C127,70 143,72 116,90" Stroke="#F7D69A" StrokeThickness="3" StrokeLineJoin="Round"/>
+            <Path Tag="GiftShine" Data="M18,17 l0,29 M5,31 h26 M9,22 l18,18 M27,22 l-18,18 M151,16 v23 M140,27 h22" Stroke="#A7EDE4" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".8"/>
           </Canvas>
         </Viewbox>
               <Viewbox Stretch="Fill" IsHitTestVisible="False"><Canvas Width="1100" Height="720">
@@ -361,6 +385,18 @@
             <Ellipse Canvas.Left="250" Canvas.Top="535" Width="5" Height="5" Fill="#E8FFFFFF" Opacity=".8"/>
             <Ellipse Canvas.Left="953" Canvas.Top="482" Width="6" Height="6" Fill="#E8B1FFE8" Opacity=".75"/>
             <Ellipse Canvas.Left="1043" Canvas.Top="310" Width="4" Height="4" Fill="#E8FFFFFF" Opacity=".9"/>
+            <Ellipse Canvas.Left="45" Canvas.Top="110" Width="4" Height="4" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="96" Canvas.Top="235" Width="5" Height="5" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="132" Canvas.Top="356" Width="3" Height="3" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="220" Canvas.Top="190" Width="4" Height="4" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="69" Canvas.Top="500" Width="5" Height="5" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="160" Canvas.Top="580" Width="3" Height="3" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="1018" Canvas.Top="114" Width="4" Height="4" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="978" Canvas.Top="230" Width="5" Height="5" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="1045" Canvas.Top="342" Width="3" Height="3" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="930" Canvas.Top="446" Width="4" Height="4" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="987" Canvas.Top="555" Width="5" Height="5" Fill="#C9E6FFF7" Opacity=".75"/>
+            <Ellipse Canvas.Left="1040" Canvas.Top="604" Width="3" Height="3" Fill="#C9E6FFF7" Opacity=".75"/>
         </Canvas></Viewbox>
 </Grid>
       <Grid x:Name="ConsumerHalloweenArtwork" Visibility="{DynamicResource ConsumerHalloweenVisibility}" IsHitTestVisible="False" ClipToBounds="True">

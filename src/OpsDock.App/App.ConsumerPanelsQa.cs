@@ -138,6 +138,7 @@ public partial class App
         {
             if (!Elements(window).OfType<Button>().Any(e => AutomationProperties.GetAutomationId(e) == "ConsumerSettingsDone" && e.FontSize == 13) ||
                 !Elements(window).OfType<System.Windows.Controls.CheckBox>().Any(e => AutomationProperties.GetAutomationId(e) == "ConsumerSeasonalThemes") ||
+                !Elements(window).OfType<System.Windows.Controls.CheckBox>().Any(e => AutomationProperties.GetAutomationId(e) == "ConsumerWindowsStartup") ||
                 Elements(window).OfType<ComboBox>().Count() != 4 ||
                 !Elements(window).OfType<ComboBox>().Any(box => box.Items.Count == 7))
                 throw new InvalidOperationException("A settings control is missing.");

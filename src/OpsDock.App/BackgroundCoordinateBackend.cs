@@ -10,10 +10,11 @@ namespace OpsDock.App;
 // the model; the share owns its lifetime and consumes it before awaiting action.
 internal static class BackgroundCoordinateBackend
 {
-    internal sealed class Anchor(SemanticWindowBackend.Target target,ScopedCoordinateInput.NativeEndpoint endpoint,Func<bool> current)
+    internal sealed class Anchor(SemanticWindowBackend.Target target,ScopedCoordinateInput.NativeEndpoint endpoint,Func<bool> current,int[] rootId)
     {
         internal SemanticWindowBackend.Target Target {get;}=target;
         internal ScopedCoordinateInput.NativeEndpoint Endpoint {get;}=endpoint;
+        internal int[] RootId {get;}=rootId;
         internal bool Current()=>current()&&Endpoint.IsCurrent();
     }
     internal sealed class Frame(Anchor anchor,Guid id,int sourceWidth,int sourceHeight,int width,int height,long capturedAt,string sha)
@@ -40,7 +41,7 @@ internal static class BackgroundCoordinateBackend
         bool Current()=>authorized()&&scope.IsCurrent()&&target.Identity.IsCurrent();
         var endpoint=ScopedCoordinateInput.NativeEndpoint.CreateForWindow(identity.Handle,identity.Pid,
             identity.StartTimeUtcTicks,Current,p=>PointIdentity(target,rootId,p));
-        return endpoint is not null&&Current()&&endpoint.IsCurrent()?new Anchor(target,endpoint,Current):null;
+        return endpoint is not null&&Current()&&endpoint.IsCurrent()?new Anchor(target,endpoint,Current,rootId):null;
     }
     internal static Frame? Freeze(Anchor anchor,CapturePixels pixels,int encodedWidth,int encodedHeight,long sampleAt)
     {
@@ -101,7 +102,12 @@ internal static class BackgroundCoordinateBackend
             var nativeRequest=new ScopedCoordinateInput.Request(witness.Id,request.Kind,start,end,request.Wheel);
             nativeStarted=true;
             return await runNative(()=>ScopedCoordinateInput.Run(witness.DispatchWitness,nativeRequest,witness.Anchor.Endpoint,
-                FrameCurrent,Current,token)).WaitAsync(token);
+                FrameCurrent,Current,token,(point,gate)=>
+                {
+                    if(witness.Anchor.Endpoint.SemanticPoint(point) is not { } screen)return null;
+                    var backend=new SemanticWindowBackend(witness.Anchor.Target);
+                    return backend.TryInvokeButtonAt(screen.X,screen.Y,witness.Anchor.RootId,token,gate);
+                })).WaitAsync(token);
         }
         catch(Exception ex) when(ex is OperationCanceledException or ElementNotAvailableException or COMException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.IO.IOException or ExternalException or System.ComponentModel.Win32Exception)
         {return nativeStarted?"outcome_unknown":"not_dispatched:target_unavailable";}

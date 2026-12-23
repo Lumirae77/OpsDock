@@ -137,7 +137,7 @@ public partial class App : System.Windows.Application
             _singleInstanceMutex = new Mutex(initiallyOwned: true, instanceName, out _ownsMutex);
             if (!_ownsMutex)
             {
-                System.Windows.MessageBox.Show("OpsDock уже запущен. Проверьте значок приложения в системном трее.",
+                if(e.Args is not [StartupRegistration.Argument]) System.Windows.MessageBox.Show("OpsDock уже запущен. Проверьте значок приложения в системном трее.",
                     "OpsDock", MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 return;
@@ -171,6 +171,7 @@ public partial class App : System.Windows.Application
             InitializeTrayIcon();
             CursorPreviewRendering.Milestone("tray:done");
             CursorPreviewRendering.Trace(_shellWindow);
+            if(e.Args is [StartupRegistration.Argument]&&ConsumerBuild.Enabled) _shellWindow.ShowActivated=false;
             if(Environment.GetEnvironmentVariable("OPSDOCK_START_MINIMIZED")=="1")
             {
                 _shellWindow.ShowActivated=false;

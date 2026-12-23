@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting><OutputType>Exe</OutputType>
+    <ApplicationManifest>../../src/OpsDock.App/CursorPreview.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../modules/ScreenView/Capture/Capture.csproj" />
+    <ProjectReference Include="../../modules/WindowsShell/Windows/Windows.csproj" />
+    <Compile Include="../../src/OpsDock.App/SemanticWindowBackend.cs" Link="SemanticWindowBackend.cs" />
+    <Compile Include="../../src/OpsDock.App/MultilineTextPolicy.cs" Link="MultilineTextPolicy.cs" />
+    <Compile Include="../../src/OpsDock.App/ScopedCoordinateInput.cs" Link="ScopedCoordinateInput.cs" />
+    <Compile Include="../../src/OpsDock.App/BackgroundCoordinateBackend.cs" Link="BackgroundCoordinateBackend.cs" />
+    <Compile Include="../../src/OpsDock.App/BackgroundCoordinateRequest.cs" Link="BackgroundCoordinateRequest.cs" />
+    <Compile Include="../../src/OpsDock.App/SemanticScopeBackend.cs" Link="SemanticScopeBackend.cs" />
+    <Compile Include="../../src/OpsDock.App/SemanticScopeGeometry.cs" Link="SemanticScopeGeometry.cs" />
+  </ItemGroup>
+</Project>

@@ -12,6 +12,9 @@ public partial class ShellWindow : Window
     private readonly DispatcherTimer _resizeSaveTimer;
     private bool _hasLoaded;
     private bool _consumerLiveBackground = true;
+    private int _consumerModalDepth;
+    private bool _consumerMotionClosed;
+    private long _consumerMotionResumeTicket;
     private System.Windows.Controls.Grid? _animatedHoliday;
     private object? _consumerWavePalette;
     private readonly List<Action> _holidayMotionCleanup = [];
@@ -45,6 +48,7 @@ public partial class ShellWindow : Window
             Closed += (_, _) =>
             {
                 SystemParameters.StaticPropertyChanged -= ConsumerSystemMotionChanged;
+                _consumerMotionClosed=true;
                 RefreshConsumerAtmosphere(false);
                 DisposeSemanticConnection();
             };
@@ -253,7 +257,7 @@ public partial class ShellWindow : Window
         };
         try
         {
-            RefreshConsumerAtmosphere(false);
+            BeginConsumerModal();
             if (DataContext is ShellViewModel model)
                 dialog.Loaded += async (_, _) => await model.Dashboard.LoadAsync();
             dialog.ShowDialog();
@@ -264,7 +268,7 @@ public partial class ShellWindow : Window
             ConsumerStatsBlock.Visibility = Visibility.Collapsed;
             parent.Children.Insert(index, ConsumerStatsBlock);
             ConsumerStatsBlock.ClearValue(DataContextProperty);
-            RefreshConsumerAtmosphere(Services.ConsumerAppearance.Read().LiveBackground);
+            EndConsumerModal();
         }
     }
 
@@ -370,11 +374,33 @@ public partial class ShellWindow : Window
         }
     }
 
+    private void BeginConsumerModal()
+    {
+        ++_consumerModalDepth;++_consumerMotionResumeTicket;
+        RefreshConsumerAtmosphere(_consumerLiveBackground);
+    }
+    private void EndConsumerModal(bool? qaLive=null)
+    {
+        if(_consumerModalDepth>0)--_consumerModalDepth;
+        if(_consumerModalDepth!=0||_consumerMotionClosed)return;
+        long ticket=++_consumerMotionResumeTicket;
+        RefreshConsumerAtmosphere(qaLive??Services.ConsumerAppearance.Read().LiveBackground);
+        // Modal closure, resource change and visual reactivation can occur at
+        // different dispatcher priorities. Rebind once after layout/visibility
+        // settle; don't keep a stale animation clock on the old visual.
+        _=Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(()=>{
+            if(_consumerMotionClosed||_consumerModalDepth!=0||ticket!=_consumerMotionResumeTicket)return;
+            RefreshHolidayMotion(false);
+            _consumerWavePalette=null;
+            RefreshConsumerAtmosphere(qaLive??Services.ConsumerAppearance.Read().LiveBackground);
+        }));
+    }
+
     internal void RefreshConsumerAtmosphere(bool live)
     {
         if (!ConsumerBuild.Enabled) return;
         _consumerLiveBackground = live;
-        bool on = live && ConsumerHome.Visibility == Visibility.Visible && IsVisible && WindowState != WindowState.Minimized;
+        bool on = live && !_consumerMotionClosed && ConsumerHome.Visibility == Visibility.Visible && IsVisible && WindowState != WindowState.Minimized;
         var palette=TryFindResource("ConsumerHomeRibbonSheenBrush");
         // Ambient clones its gradient for animation and otherwise keeps an
         // existing clock alive. Rebind once when ThemeManager supplies a new
@@ -399,7 +425,7 @@ public partial class ShellWindow : Window
     {
         // Only the currently visible holiday runs clocks; all clocks are
         // removed when the shell is hidden/minimized, Off, or motion is disabled.
-        bool allowed=enabled && IsLoaded && IsVisible && WindowState!=WindowState.Minimized &&
+        bool allowed=enabled && !_consumerMotionClosed && IsLoaded && IsVisible && WindowState!=WindowState.Minimized &&
             SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
         var active=allowed?HolidayArtGroups().FirstOrDefault(group=>group.IsVisible):null;
         if(ReferenceEquals(active,_animatedHoliday)) return;
@@ -471,27 +497,33 @@ public partial class ShellWindow : Window
             {
                 var bulbs=lights.Children.OfType<System.Windows.Shapes.Ellipse>().ToArray();
                 for(int i=0;i<bulbs.Length;i++)
-                    Twinkle(bulbs[i],1.6+(i%3)*.32,(i%7)*.14);
+                    Twinkle(bulbs[i],1.35+(i%4)*.26,(i%9)*.13);
             }
             if(pieces.ElementAtOrDefault(1) is { } tree)
             {
-                Sway(tree,3.8,2.7,.98);
+                Sway(tree,3.4,2.8,.98);
                 if(tree.Child is System.Windows.Controls.Canvas branches)
                 {
-                    var ornaments=branches.Children.OfType<System.Windows.Shapes.Ellipse>().Skip(1).ToArray();
+                    var ornaments=branches.Children.OfType<System.Windows.Shapes.Ellipse>().Where(p=>!Equals(p.Tag,"Static")).Skip(1).ToArray();
                     for(int i=0;i<ornaments.Length;i++)
                         Twinkle(ornaments[i],1.9+(i%3)*.28,(i%5)*.24);
-                    if(branches.Children.OfType<System.Windows.Shapes.Path>().ElementAtOrDefault(4) is { } star)
-                        Twinkle(star,1.8,0);
+                    foreach(var part in branches.Children.OfType<FrameworkElement>())
+                    {
+                        if(Equals(part.Tag,"TreeStar")){Twinkle(part,1.8,0);Sway(part,6,2.7,.5);}
+                        else if(Equals(part.Tag,"TreeRibbon"))Pulse(part,.34,2.6);
+                    }
                 }
             }
             if(pieces.ElementAtOrDefault(2) is { } gifts)
             {
-                Lift(gifts,8,2.1);
+                Lift(gifts,7,2.4);
                 if(gifts.Child is System.Windows.Controls.Canvas giftArt)
                 {
-                    var sparkles=giftArt.Children.OfType<System.Windows.Shapes.Path>().LastOrDefault();
-                    if(sparkles is not null) Twinkle(sparkles,1.65,.21);
+                    foreach(var part in giftArt.Children.OfType<FrameworkElement>())
+                    {
+                        if(Equals(part.Tag,"GiftBow"))Sway(part,5,2.1,.9);
+                        else if(Equals(part.Tag,"GiftShine"))Twinkle(part,1.8,.23);
+                    }
                 }
             }
             if(pieces.ElementAtOrDefault(3) is { } scatter && scatter.Child is System.Windows.Controls.Canvas stars){var flakes=stars.Children.OfType<System.Windows.Shapes.Shape>().ToArray(); for(int i=0;i<flakes.Length;i++){Twinkle(flakes[i],2.2+(i%4)*.35,i*.18);Lift(flakes[i],4+(i%3)*2,3.8+(i%4)*.3);}}
@@ -558,6 +590,35 @@ public partial class ShellWindow : Window
             if(!bulbs.Select((x,i)=>Math.Abs(x.Opacity-before[i])>.08).Any(x=>x) ||
                 Math.Abs(tree.Angle-angle)<.22 || Math.Abs(gifts.Y-y)<.65)
                 throw new InvalidOperationException("Winter art clocks did not visibly advance (garland/tree/gifts).");
+            // Open the actual settings dialog in the disposable QA profile.
+            // If its owner remains visible, winter motion must continue gently
+            // throughout ShowDialog, not merely restart when it closes.
+            double[] beforeModal=bulbs.Select(x=>x.Opacity).ToArray();
+            double angleModal=tree.Angle,yModal=gifts.Y;
+            bool modalObserved=false,modalMoved=false;
+            var during=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(850)};
+            during.Tick+=(_,_)=>{
+                during.Stop();
+                var dialog=OwnedWindows.OfType<Window>().SingleOrDefault(w=>w.IsVisible);
+                modalObserved=dialog is not null;
+                bool visibleOwner=IsVisible&&ConsumerWinterArtwork.IsVisible&&WindowState!=WindowState.Minimized;
+                modalMoved=visibleOwner
+                    ?ReferenceEquals(_animatedHoliday,ConsumerWinterArtwork)&&
+                        bulbs.Select((x,i)=>Math.Abs(x.Opacity-beforeModal[i])>.08).Any(x=>x)&&
+                        (Math.Abs(tree.Angle-angleModal)>.12||Math.Abs(gifts.Y-yModal)>.45)
+                    :_animatedHoliday is null&&!groups.Any(HasClock);
+                dialog?.Close();
+            };
+            during.Start();OpenConsumerSettings();during.Stop();
+            if(!modalObserved||!modalMoved)
+                throw new InvalidOperationException("Winter motion did not follow visible/hidden owner policy while settings was open.");
+            var modalFrame=new DispatcherFrame();
+            var modalTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(850)};
+            modalTimer.Tick+=(_,_)=>{modalTimer.Stop();modalFrame.Continue=false;};
+            modalTimer.Start();Dispatcher.PushFrame(modalFrame);
+            if(!ReferenceEquals(_animatedHoliday,ConsumerWinterArtwork)||!HasClock(ConsumerWinterArtwork)||
+                art[1].RenderTransform is not System.Windows.Media.RotateTransform resumed||Math.Abs(resumed.Angle)<.15)
+                throw new InvalidOperationException("Winter motion did not resume after modal close.");
         }
         RefreshHolidayMotion(false);
         if(_animatedHoliday is not null || _holidayMotionCleanup.Count!=0 || groups.Any(HasClock))

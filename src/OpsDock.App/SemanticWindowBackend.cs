@@ -265,6 +265,104 @@ internal sealed class SemanticWindowBackend
         finally { EndOperation(); }
     }
 
+    // Selected-root only visual click preference. Null means no input was attempted,
+    // allowing the pre-existing guarded Win32 route. A dispatch attempt is terminal.
+    internal string? TryInvokeButtonAt(int x,int y,int[] expectedRootId,CancellationToken token,Func<bool> authorized)
+    {
+        if(!TryBeginOperation())return "not_dispatched:busy";
+        bool attempted=false;
+        try
+        {
+            bool Current()=>!token.IsCancellationRequested&&authorized()&&IsCurrent();
+            if(!Current())return null;
+            var root=AutomationElement.FromHandle(target.Identity.Handle);
+            if(root is null||root.Current.ProcessId!=target.Identity.Pid||Traversal(root)==TraversalAccess.Denied||
+                expectedRootId.Length==0||!root.GetRuntimeId().AsSpan().SequenceEqual(expectedRootId)||
+                !TryWindowBounds(target.Identity.Handle,out var windowBounds))return null;
+            var point=new System.Windows.Point(x,y);
+            if(!windowBounds.Contains(point))return null;
+
+            // Complete bounded RawView walk. Never select by nearest/rounded rectangle,
+            // by screen hit test or by title. Any incomplete/protected/foreign tree
+            // denies this preference; the legacy route remains independently guarded.
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            var pending=new Queue<(AutomationElement Element,int Depth)>();
+            var walker=TreeWalker.RawViewWalker;
+            var watch=Stopwatch.StartNew();
+            AutomationElement? candidate=null;
+            int[]? candidateId=null;
+            Rect candidateBounds=Rect.Empty;
+            bool Budget()=>Current()&&watch.ElapsedMilliseconds<1000&&seen.Count<MaxNodes;
+            bool Children(AutomationElement parent,int depth)
+            {
+                if(depth>MaxDepth)return walker.GetFirstChild(parent) is null;
+                for(var child=walker.GetFirstChild(parent);child is not null;child=walker.GetNextSibling(child))
+                {
+                    if(!Budget()||pending.Count+seen.Count>=MaxNodes)return false;
+                    pending.Enqueue((child,depth));
+                }
+                return true;
+            }
+            if(!Children(root,1))return null;
+            while(pending.Count>0)
+            {
+                if(!Budget())return null;
+                var (element,depth)=pending.Dequeue();
+                if(element.Current.ProcessId!=target.Identity.Pid||Traversal(element)==TraversalAccess.Denied)return null;
+                int[] id=element.GetRuntimeId();
+                if(id.Length==0||id.AsSpan().SequenceEqual(expectedRootId)||!seen.Add(string.Join(",",id)))return null;
+                if(element.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty,true) is ControlType type&&type==ControlType.Button)
+                {
+                    Rect bounds=element.Current.BoundingRectangle;
+                    if(bounds.Contains(point))
+                    {
+                        // Reject any overlapping button rather than guessing which is active.
+                        if(candidate is not null||!KnownNonPassword(element)||
+                            element.GetCurrentPropertyValue(AutomationElement.IsEnabledProperty,true) is not true||
+                            element.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty,true) is not false||
+                            !windowBounds.Contains(bounds)||!allowedBounds(bounds)||
+                            Pattern<InvokePattern>(element,InvokePattern.Pattern) is null||
+                            !IsDescendantOfRoot(element,expectedRootId,target.Identity.Pid,token))return null;
+                        candidate=element;candidateId=id;candidateBounds=bounds;
+                    }
+                }
+                else if(element.Current.BoundingRectangle.Contains(point)&&
+                    (element.GetCurrentPropertyValue(AutomationElement.IsKeyboardFocusableProperty,true) is true||
+                     Pattern<InvokePattern>(element,InvokePattern.Pattern) is not null||
+                     Pattern<TogglePattern>(element,TogglePattern.Pattern) is not null||
+                     Pattern<SelectionItemPattern>(element,SelectionItemPattern.Pattern) is not null||
+                     Pattern<ValuePattern>(element,ValuePattern.Pattern) is not null||
+                     Pattern<TextPattern>(element,TextPattern.Pattern) is not null))
+                    return null; // competing interactive surface, no guess
+                if(!Children(element,depth+1))return null;
+            }
+            if(candidate is null||candidateId is null||!Current())return null;
+            bool Exact()
+            {
+                var currentRoot=AutomationElement.FromHandle(target.Identity.Handle);
+                return Current()&&currentRoot is not null&&currentRoot.Current.ProcessId==target.Identity.Pid&&
+                    currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expectedRootId)&&
+                    candidate.Current.ProcessId==target.Identity.Pid&&KnownNonPassword(candidate)&&
+                    candidate.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty,true) is ControlType type&&type==ControlType.Button&&
+                    candidate.GetCurrentPropertyValue(AutomationElement.IsEnabledProperty,true) is true&&
+                    candidate.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty,true) is false&&
+                    candidate.GetRuntimeId().AsSpan().SequenceEqual(candidateId)&&
+                    candidate.Current.BoundingRectangle==candidateBounds&&candidateBounds.Contains(point)&&
+                    TryWindowBounds(target.Identity.Handle,out var currentBounds)&&currentBounds==windowBounds&&
+                    currentBounds.Contains(candidateBounds)&&allowedBounds(candidateBounds)&&
+                    IsDescendantOfRoot(candidate,expectedRootId,target.Identity.Pid,token);
+            }
+            if(!Exact()||Pattern<InvokePattern>(candidate,InvokePattern.Pattern) is not { } invoke||!Exact()||!Current())return null;
+            // Last gate includes Stop, immutable WGC hash proof TTL and geometry.
+            attempted=true;
+            invoke.Invoke();
+            return Current()?"dispatched_unverified":"dispatched_unverified_scope_changed";
+        }
+        catch(Exception ex) when(IsProviderFailure(ex)||ex is NotSupportedException)
+        {return attempted?"outcome_unknown":null;}
+        finally{EndOperation();}
+    }
+
     internal string Act(string reference, string kind, string? text, CancellationToken token,
         Func<bool> authorized)
     {

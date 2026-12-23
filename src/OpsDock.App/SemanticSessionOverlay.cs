@@ -18,9 +18,12 @@ internal sealed class SemanticSessionOverlay : Window
     private readonly W.TextBlock title, scope, status, report, transcript, capability, peakStatus;
     private readonly W.StackPanel meter;
     private readonly ScaleTransform[] levelBars=new ScaleTransform[7];
+    private readonly double[] peakHistory=new double[4];
     private readonly IconToggle microphone, spoken, frames, peakToggle;
     private readonly W.StackPanel details;
-    private readonly W.Button expand, chatMic; private readonly W.Border modeMark;
+    private readonly W.ScrollViewer detailsScroll;
+    private readonly W.Button expand, chatMic; private readonly W.Border modeMark, statusDot;
+    private readonly System.Windows.Shapes.Path modeGlyph;
     private bool expanded, unread;
     private readonly W.Border glass, edge, sheen;
     private int transition;
@@ -38,50 +41,72 @@ internal sealed class SemanticSessionOverlay : Window
         Action<bool> onMic,Action<bool> onSpoken,Action<bool> onFrames,Action onTalk)
     {
         Title="OpsDock";
-        Width=330; MinWidth=330; SizeToContent=SizeToContent.Height;
+        Width=352; MinWidth=352; SizeToContent=SizeToContent.Height;
         MaxHeight=SystemParameters.WorkArea.Height*.80;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         AllowsTransparency=true; Background=System.Windows.Media.Brushes.Transparent;
         Topmost=true; ShowActivated=false; ShowInTaskbar=false;
         SetResourceReference(ForegroundProperty,"PrimaryTextBrush");
         SetResourceReference(FontFamilyProperty,"ConsumerSmallFont");
-        var root=new W.StackPanel {Margin=new(8)};
-        var caption=new W.DockPanel {LastChildFill=true};
+        Resources["OverlayControlStyle"]=CreateOverlayButtonStyle();
+        var root=new W.StackPanel {Margin=new(9,7,9,7)};
+        var caption=new W.DockPanel {LastChildFill=true,MinHeight=42};
         // Icons keep the strip small; accessible names and tooltips explain each action.
         expand=IconButton("⌄","OverlayExpand",T("Настройки и сообщения","Settings and messages"),()=>SetExpanded(!expanded));
         stop=IconButton("■","OverlayStop",T("Остановить управление","Stop control"),onStop);
         stop.SetResourceReference(W.Control.BackgroundProperty,"DangerBackgroundBrush");
         stop.SetResourceReference(W.Control.ForegroundProperty,"DangerBrush");
         stop.SetResourceReference(W.Control.BorderBrushProperty,"DangerBrush");
+        stop.Width=36;stop.Height=36;
         microphone=Toggle("🎙","OverlayMic",onMic);
-        chatMic=IconButton("🎙","OverlayChatMicHelp",T("Микрофон включается и выключается в ChatGPT","Mute/unmute in ChatGPT"),()=>SetExpanded(true));
+        chatMic=IconButton("🎙","OverlayChatMicHelp",T("Микрофон ChatGPT · управление в самом чате","ChatGPT microphone · controlled in chat"),()=>SetExpanded(true));
         foreach(var control in new W.Control[]{expand,stop,microphone,chatMic})
         {
             W.DockPanel.SetDock(control,W.Dock.Right);caption.Children.Add(control);
         }
-        var heading=new W.StackPanel{VerticalAlignment=System.Windows.VerticalAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll};
-        title=new W.TextBlock {Text="OpsDock",FontWeight=FontWeights.SemiBold,FontSize=12};
-        title.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
-        heading.Children.Add(title);
+        var heading=new W.StackPanel{VerticalAlignment=System.Windows.VerticalAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll,Margin=new(3,0,3,0)};
+        heading.ToolTip=T("Перетащить панель","Drag panel");
+        title=new W.TextBlock {Text="ChatGPT",FontWeight=FontWeights.SemiBold,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
+        title.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");heading.Children.Add(title);
+        var stateRow=new W.DockPanel{LastChildFill=true};
+        statusDot=new W.Border{Width=6,Height=6,CornerRadius=new(3),Margin=new(0,0,5,0),VerticalAlignment=System.Windows.VerticalAlignment.Center};
+        statusDot.SetResourceReference(W.Border.BackgroundProperty,"SuccessBrush");
+        W.DockPanel.SetDock(statusDot,W.Dock.Left);stateRow.Children.Add(statusDot);
         status=TextBlock(13,"PrimaryTextBrush");status.FontWeight=FontWeights.SemiBold;
-        status.TextWrapping=TextWrapping.NoWrap;status.TextTrimming=TextTrimming.CharacterEllipsis;
-        heading.Children.Add(status);
-        modeMark=new W.Border{Width=3,Height=27,CornerRadius=new(1.5),Margin=new(0,0,6,0),VerticalAlignment=System.Windows.VerticalAlignment.Center};
-        modeMark.SetResourceReference(W.Border.BackgroundProperty,"AccentBrush");
+        status.Margin=new(0,1,0,0);status.TextWrapping=TextWrapping.NoWrap;status.TextTrimming=TextTrimming.CharacterEllipsis;
+        stateRow.Children.Add(status);heading.Children.Add(stateRow);
+        modeGlyph=new System.Windows.Shapes.Path{Width=24,Height=24,Stretch=Stretch.None,StrokeThickness=1.6,
+            StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,
+            HorizontalAlignment=System.Windows.HorizontalAlignment.Center,VerticalAlignment=System.Windows.VerticalAlignment.Center,
+            Data=Geometry.Parse("M5,5 H19 V15 H12 L7,19 V15 H5 Z M9,9 H15 M9,12 H13")};
+        modeMark=new W.Border{Width=38,Height=38,CornerRadius=new(15),Margin=new(0,0,4,0),VerticalAlignment=System.Windows.VerticalAlignment.Center,
+            BorderThickness=new(1),Child=modeGlyph,Cursor=System.Windows.Input.Cursors.SizeAll};
+        modeMark.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
+        modeMark.SetResourceReference(W.Border.BorderBrushProperty,"ConsumerEdgeBrush");
+        modeGlyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"AccentBrush");
+        AutomationProperties.SetAutomationId(modeMark,"OverlayMode");
         W.DockPanel.SetDock(modeMark,W.Dock.Left);caption.Children.Add(modeMark);
+        modeMark.MouseLeftButtonDown+=(_,e)=>{if(e.ButtonState==System.Windows.Input.MouseButtonState.Pressed)try{DragMove();}catch(InvalidOperationException){}};
         caption.Children.Add(heading);
         heading.MouseLeftButtonDown+=(_,e)=>{if(e.ButtonState==System.Windows.Input.MouseButtonState.Pressed)try{DragMove();}catch(InvalidOperationException){}};
         root.Children.Add(caption);
 
-        details=new W.StackPanel{Margin=new(3,8,3,2),Visibility=Visibility.Collapsed,ClipToBounds=true};
-        scope=TextBlock(12,"PrimaryTextBrush");scope.MaxHeight=44;details.Children.Add(scope);
-        capability=TextBlock(11,"SecondaryTextBrush");details.Children.Add(capability);
+        details=new W.StackPanel{Margin=new(1,7,1,2),Visibility=Visibility.Collapsed,ClipToBounds=true};
+        var divider=new W.Border{Height=1,Margin=new(3,0,3,7)};
+        divider.SetResourceReference(W.Border.BackgroundProperty,"ConsumerEdgeBrush");details.Children.Add(divider);
+        var accessCard=new W.Border{CornerRadius=new(14),Padding=new(10,6,10,7),Margin=new(0,0,0,5),BorderThickness=new(1)};
+        accessCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
+        accessCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
+        var accessStack=new W.StackPanel();
+        scope=TextBlock(12,"PrimaryTextBrush");scope.FontWeight=FontWeights.SemiBold;scope.MaxHeight=44;accessStack.Children.Add(scope);
+        capability=TextBlock(11,"SecondaryTextBrush");accessStack.Children.Add(capability);
+        accessCard.Child=accessStack;details.Children.Add(accessCard);
         transcript=TextBlock(12,"SecondaryTextBrush");transcript.MaxHeight=42;details.Children.Add(transcript);
-        meter=new W.StackPanel {Orientation=W.Orientation.Horizontal,Height=20,Visibility=Visibility.Collapsed,
+        meter=new W.StackPanel {Orientation=W.Orientation.Horizontal,Height=22,Visibility=Visibility.Collapsed,
             HorizontalAlignment=System.Windows.HorizontalAlignment.Center,VerticalAlignment=System.Windows.VerticalAlignment.Center};
         for(int i=0;i<levelBars.Length;i++)
         {
-            var bar=new System.Windows.Shapes.Rectangle {Width=3,Height=20,RadiusX=1.5,RadiusY=1.5,Margin=new(1,0,1,0),
+            var bar=new System.Windows.Shapes.Rectangle {Width=3.5,Height=22,RadiusX=1.75,RadiusY=1.75,Margin=new(1.2,0,1.2,0),
                 RenderTransformOrigin=new System.Windows.Point(.5,.5)};
             bar.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,"AccentBrush");
             levelBars[i]=new ScaleTransform(1,.12);
@@ -90,7 +115,7 @@ internal sealed class SemanticSessionOverlay : Window
         meterUnavailable=new W.TextBlock{Text="—",FontSize=12,HorizontalAlignment=System.Windows.HorizontalAlignment.Center,
             VerticalAlignment=System.Windows.VerticalAlignment.Center,Visibility=Visibility.Collapsed};
         meterUnavailable.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
-        meterSlot=new W.Grid {Width=38,Height=34,Margin=new(1,2,4,2),VerticalAlignment=System.Windows.VerticalAlignment.Center,
+        meterSlot=new W.Grid {Width=45,Height=36,Margin=new(0,2,3,2),VerticalAlignment=System.Windows.VerticalAlignment.Center,
             Visibility=Visibility.Collapsed,ToolTip=T("Громкость микрофона; не запись и не распознавание речи.","Input loudness only; no recording or speech recognition.")};
         AutomationProperties.SetAutomationId(meterSlot,"OverlayInlineVoice");
         meterSlot.Children.Add(meter);meterSlot.Children.Add(meterUnavailable);
@@ -99,12 +124,16 @@ internal sealed class SemanticSessionOverlay : Window
         peakStatus=TextBlock(11,"SecondaryTextBrush");peakStatus.Visibility=Visibility.Collapsed;details.Children.Add(peakStatus);
         report=TextBlock(12,"PrimaryTextBrush");report.Margin=new(0,4,0,4);
         report.Text=T("Пока нет сообщений.","No messages yet.");
-        var messageCard=new W.Border{CornerRadius=new(9),Padding=new(8,3,8,3),Margin=new(0,5,0,5),BorderThickness=new(1),
-            Child=new W.ScrollViewer {Content=report,MaxHeight=82,VerticalScrollBarVisibility=W.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=W.ScrollBarVisibility.Disabled}};
+        var messageBody=new W.StackPanel();
+        var reportLabel=TextBlock(11,"SecondaryTextBrush");reportLabel.Text=T("Сообщения","Messages");reportLabel.FontWeight=FontWeights.SemiBold;
+        messageBody.Children.Add(reportLabel);
+        messageBody.Children.Add(new W.ScrollViewer {Content=report,MaxHeight=82,VerticalScrollBarVisibility=W.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=W.ScrollBarVisibility.Disabled});
+        var messageCard=new W.Border{CornerRadius=new(14),Padding=new(10,5,10,5),Margin=new(0,3,0,5),BorderThickness=new(1),Child=messageBody};
         messageCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
         messageCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
         details.Children.Add(messageCard);
         talk=Button(T("Говорить","Speak"),"OverlayTalk",onTalk);talk.ToolTip=T("Начать или завершить локальную голосовую команду.","Begin or finish a local voice command.");
+        talk.HorizontalAlignment=System.Windows.HorizontalAlignment.Stretch;
         details.Children.Add(talk);
         var toggles=new W.WrapPanel {Margin=new(0,5,0,0)};
         peakToggle=Toggle("▂▅▇","OverlayChatPeak",SetPeakEnabled);
@@ -117,16 +146,19 @@ internal sealed class SemanticSessionOverlay : Window
         toggles.Children.Add(LabeledIcon(frames,T("Экран","Screen")));
         details.Children.Add(toggles);
         var actions=new W.WrapPanel();
-        change=Button(T("Выбрать окна","Choose windows"),"OverlayScope",onChange);
+        change=Button(T("Изменить выбор","Change selection"),"OverlayScope",onChange);
         change.ToolTip=T("Остановить управление и выбрать другие окна или монитор.","Stop control and select other windows or monitor.");
         copy=IconButton("⧉","OverlayMcpCopy",T("Скопировать команду подключения","Copy connection command"),onCopy);
         panel=Button(T("Настройки","Settings"),"OverlayPanel",onPanel);panel.ToolTip=T("Открыть главное окно выбора и управления.","Open the main control selection panel.");
         actions.Children.Add(change);actions.Children.Add(panel);actions.Children.Add(copy);details.Children.Add(actions);
-        root.Children.Add(details);
+        detailsScroll=new W.ScrollViewer{Content=details,VerticalScrollBarVisibility=W.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=W.ScrollBarVisibility.Disabled,MaxHeight=Math.Max(105,MaxHeight-65),
+            Padding=new(0),ClipToBounds=true,Focusable=false};
+        root.Children.Add(detailsScroll);
         // Layer independent glass from the readable foreground; no fake backdrop blur.
-        glass=new W.Border{CornerRadius=new(19),IsHitTestVisible=false};
-        edge=new W.Border{CornerRadius=new(19),BorderThickness=new(1),IsHitTestVisible=false};
-        sheen=new W.Border{CornerRadius=new(18),BorderThickness=new(1),Margin=new(1),IsHitTestVisible=false};
+        glass=new W.Border{CornerRadius=new(27),IsHitTestVisible=false};
+        edge=new W.Border{CornerRadius=new(27),BorderThickness=new(1),IsHitTestVisible=false};
+        sheen=new W.Border{CornerRadius=new(26),BorderThickness=new(1),Margin=new(1),IsHitTestVisible=false};
         var card=new W.Grid {Margin=new(7)};
         card.Children.Add(glass);card.Children.Add(edge);card.Children.Add(sheen);card.Children.Add(root);
         AutomationProperties.SetAutomationId(card,"OpsDockSessionOverlay");
@@ -148,24 +180,75 @@ internal sealed class SemanticSessionOverlay : Window
     private sealed class IconToggle : W.Button
     {
         private bool value;
-        public bool IsChecked { get=>value;set{this.value=value;Opacity=value?1:.64;} }
+        public bool IsChecked
+        {
+            get=>value;
+            set
+            {
+                this.value=value;
+                AutomationProperties.SetItemStatus(this,value?T("Включено","On"):T("Выключено","Off"));
+                BorderThickness=new Thickness(value?1.5:1);
+                SetResourceReference(W.Control.BackgroundProperty,value?"ControlBackgroundBrush":"PanelRaisedBackgroundBrush");
+                SetResourceReference(W.Control.ForegroundProperty,value?"PrimaryTextBrush":"SecondaryTextBrush");
+                SetResourceReference(W.Control.BorderBrushProperty,value?"AccentBrush":"BorderBrush");
+            }
+        }
     }
     private IconToggle Toggle(string glyph,string id,Action<bool> change)
     {
-        var box=new IconToggle{FontSize=17,Width=34,Height=34,Padding=new(4),Margin=new(2),IsChecked=false}; SetIcon(box,glyph);
-        box.SetResourceReference(StyleProperty,"QuietButtonStyle");
+        var box=new IconToggle{FontSize=17,Width=34,Height=36,Padding=new(2),Margin=new(2),IsChecked=false,
+            HorizontalContentAlignment=System.Windows.HorizontalAlignment.Center,VerticalContentAlignment=System.Windows.VerticalAlignment.Center}; SetIcon(box,glyph);
+        box.SetResourceReference(StyleProperty,"OverlayControlStyle");
         AutomationProperties.SetAutomationId(box,id);
         box.Click+=(_,_)=>{if(!syncing){box.IsChecked=!box.IsChecked;change(box.IsChecked);}};
         return box;
     }
     private static W.StackPanel LabeledIcon(IconToggle icon,string caption)
     {
-        var item=new W.StackPanel{Width=83,Margin=new(0,2,0,3)};
+        var item=new W.StackPanel{Width=99,Margin=new(0,1,3,2)};
         item.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=icon});
-        icon.HorizontalAlignment=System.Windows.HorizontalAlignment.Center;
-        var text=new W.TextBlock{Text=caption,FontSize=11,TextAlignment=TextAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
-        text.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");text.IsHitTestVisible=false;
-        item.Children.Add(icon);item.Children.Add(text);return item;
+        icon.HorizontalAlignment=System.Windows.HorizontalAlignment.Stretch;icon.Width=double.NaN;icon.Height=52;
+        var shape=(System.Windows.Shapes.Path)icon.Content;
+        icon.Content=null;
+        var body=new W.StackPanel{HorizontalAlignment=System.Windows.HorizontalAlignment.Center};
+        body.Children.Add(shape);
+        var text=new W.TextBlock{Text=caption,FontSize=11,TextAlignment=TextAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new(0,1,0,0)};
+        text.SetBinding(W.TextBlock.ForegroundProperty,new System.Windows.Data.Binding("Foreground"){Source=icon});text.IsHitTestVisible=false;
+        body.Children.Add(text);icon.Content=body;item.Children.Add(icon);return item;
+    }
+    private static Style CreateOverlayButtonStyle()
+    {
+        var style=new Style(typeof(W.Button));
+        style.Setters.Add(new Setter(W.Control.BackgroundProperty,System.Windows.Media.Brushes.Transparent));
+        style.Setters.Add(new Setter(W.Control.BorderBrushProperty,System.Windows.Media.Brushes.Transparent));
+        style.Setters.Add(new Setter(W.Control.BorderThicknessProperty,new Thickness(1)));
+        style.Setters.Add(new Setter(W.Control.ForegroundProperty,new DynamicResourceExtension("PrimaryTextBrush")));
+        style.Setters.Add(new Setter(W.Control.HorizontalContentAlignmentProperty,System.Windows.HorizontalAlignment.Center));
+        style.Setters.Add(new Setter(W.Control.VerticalContentAlignmentProperty,System.Windows.VerticalAlignment.Center));
+        style.Setters.Add(new Setter(CursorProperty,System.Windows.Input.Cursors.Hand));
+        var template=new W.ControlTemplate(typeof(W.Button));
+        var chrome=new FrameworkElementFactory(typeof(W.Border),"Chrome");
+        chrome.SetValue(W.Border.CornerRadiusProperty,new CornerRadius(14));
+        chrome.SetValue(W.Border.BackgroundProperty,new TemplateBindingExtension(W.Control.BackgroundProperty));
+        chrome.SetValue(W.Border.BorderBrushProperty,new TemplateBindingExtension(W.Control.BorderBrushProperty));
+        chrome.SetValue(W.Border.BorderThicknessProperty,new TemplateBindingExtension(W.Control.BorderThicknessProperty));
+        var presenter=new FrameworkElementFactory(typeof(W.ContentPresenter));
+        presenter.SetValue(W.ContentPresenter.ContentProperty,new TemplateBindingExtension(W.ContentControl.ContentProperty));
+        presenter.SetValue(MarginProperty,new TemplateBindingExtension(W.Control.PaddingProperty));
+        presenter.SetValue(HorizontalAlignmentProperty,new TemplateBindingExtension(W.Control.HorizontalContentAlignmentProperty));
+        presenter.SetValue(VerticalAlignmentProperty,new TemplateBindingExtension(W.Control.VerticalContentAlignmentProperty));
+        presenter.SetValue(W.ContentPresenter.RecognizesAccessKeyProperty,true);
+        chrome.AppendChild(presenter);template.VisualTree=chrome;
+        void TriggerChrome(DependencyProperty property,object value,DependencyProperty target,object targetValue)
+        {
+            var trigger=new Trigger{Property=property,Value=value};
+            trigger.Setters.Add(new Setter(target,targetValue,"Chrome"));template.Triggers.Add(trigger);
+        }
+        TriggerChrome(IsMouseOverProperty,true,W.Border.BackgroundProperty,new DynamicResourceExtension("HoverBackgroundBrush"));
+        TriggerChrome(W.Primitives.ButtonBase.IsPressedProperty,true,W.Border.BackgroundProperty,new DynamicResourceExtension("PressedBackgroundBrush"));
+        TriggerChrome(IsKeyboardFocusedProperty,true,W.Border.BorderBrushProperty,new DynamicResourceExtension("AccentBrush"));
+        TriggerChrome(IsEnabledProperty,false,OpacityProperty,.6);
+        style.Setters.Add(new Setter(W.Control.TemplateProperty,template));return style;
     }
     private static void SetIcon(W.Button button,string kind)
     {
@@ -186,8 +269,8 @@ internal sealed class SemanticSessionOverlay : Window
             "⧉"=>"M8,3 H20 V15 H8 Z M4,8 H7 M4,8 V21 H16 V17",
             _=>"M6,6 H18 V18 H6 Z"
         };
-        var shape=new System.Windows.Shapes.Path{Data=Geometry.Parse(data),Stretch=Stretch.Uniform,
-            Width=20,Height=20,StrokeThickness=1.65,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round};
+        var shape=new System.Windows.Shapes.Path{Data=Geometry.Parse(data),Stretch=Stretch.None,
+            Width=24,Height=24,StrokeThickness=1.65,HorizontalAlignment=System.Windows.HorizontalAlignment.Center,VerticalAlignment=System.Windows.VerticalAlignment.Center,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round};
         shape.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,new System.Windows.Data.Binding("Foreground"){Source=button});
         if(kind is "■" or "dot" or "●")
             shape.SetBinding(System.Windows.Shapes.Shape.FillProperty,new System.Windows.Data.Binding("Foreground"){Source=button});
@@ -196,7 +279,7 @@ internal sealed class SemanticSessionOverlay : Window
     private static W.Button IconButton(string glyph,string id,string label,Action action)
     {
         var button=Button(glyph,id,action);SetIcon(button,glyph);
-        button.Width=34;button.Height=34;button.MinHeight=34;button.Padding=new(4);button.Margin=new(2);button.FontSize=17;
+        button.Width=34;button.Height=36;button.MinHeight=36;button.Padding=new(2);button.Margin=new(2);button.FontSize=17;
         button.ToolTip=label;AutomationProperties.SetName(button,label);return button;
     }
     private bool MotionAllowed()=>IsLoaded&&IsVisible&&ConsumerAppearance.Read().LiveBackground&&
@@ -208,6 +291,7 @@ internal sealed class SemanticSessionOverlay : Window
     }
     private void RefreshGlass()
     {
+        SetHighContrastResources();
         if(SystemParameters.HighContrast)
         {
             glass.SetResourceReference(W.Border.BackgroundProperty,System.Windows.SystemColors.WindowBrushKey);
@@ -216,13 +300,20 @@ internal sealed class SemanticSessionOverlay : Window
         }
         glass.SetResourceReference(W.Border.BackgroundProperty,"ConsumerGlassBrush");
         edge.SetResourceReference(W.Border.BorderBrushProperty,"ConsumerEdgeBrush");
-        glass.Opacity=.94; // only the surface, never the text or controls
-        glass.Effect=new DropShadowEffect{Color=System.Windows.Media.Colors.Black,Opacity=.28,BlurRadius=13,ShadowDepth=3,Direction=270};
+        glass.Opacity=.97; // only the surface, never the text or controls
+        glass.Effect=new DropShadowEffect{Color=System.Windows.Media.Colors.Black,Opacity=.24,BlurRadius=12,ShadowDepth=2,Direction=270};
         var shine=new LinearGradientBrush{StartPoint=new System.Windows.Point(0,0),EndPoint=new System.Windows.Point(.8,1)};
-        shine.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(150,255,255,255),0));
-        shine.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(20,255,255,255),.52));
+        shine.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(172,255,255,255),0));
+        shine.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(8,255,255,255),.38));
         shine.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(40,255,255,255),1));
         shine.Freeze();sheen.BorderBrush=shine;
+    }
+    private void SetHighContrastResources()
+    {
+        string[] ink=["PrimaryTextBrush","SecondaryTextBrush","AccentBrush","SuccessBrush","DangerBrush","ConsumerEdgeBrush","BorderBrush"];
+        string[] surfaces=["ControlBackgroundBrush","PanelRaisedBackgroundBrush","DangerBackgroundBrush","HoverBackgroundBrush","PressedBackgroundBrush"];
+        foreach(string key in ink) {if(SystemParameters.HighContrast)Resources[key]=System.Windows.SystemColors.WindowTextBrush;else Resources.Remove(key);}
+        foreach(string key in surfaces) {if(SystemParameters.HighContrast)Resources[key]=System.Windows.SystemColors.WindowBrush;else Resources.Remove(key);}
     }
     private void EndTransition()
     {
@@ -245,7 +336,7 @@ internal sealed class SemanticSessionOverlay : Window
             if(value)
             {
                 details.Measure(new System.Windows.Size(Math.Max(180,Width-38),double.PositiveInfinity));
-                var target=Math.Min(details.DesiredSize.Height,Math.Max(0,MaxHeight-65));
+                var target=Math.Min(details.DesiredSize.Height,detailsScroll.MaxHeight);
                 details.MaxHeight=Math.Max(0,target);
                 var animation=new DoubleAnimation(Math.Max(0,previous),Math.Max(0,target),TimeSpan.FromMilliseconds(185))
                 {EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
@@ -275,8 +366,8 @@ internal sealed class SemanticSessionOverlay : Window
 #if OPSDOCK_CONSUMER_VALIDATION
     internal static void VerifyCompactUiForQa()
     {
-        int stopped=0;
-        var overlay=new SemanticSessionOverlay(()=>stopped++,()=>{},()=>{},()=>{},_=>{},_=>{},_=>{},()=>{});
+        int stopped=0,localMute=0,screenToggles=0;
+        var overlay=new SemanticSessionOverlay(()=>stopped++,()=>{},()=>{},()=>{},_=>localMute++,_=>{},_=>screenToggles++,()=>{});
         try
         {
             overlay.Update(false,true,"Блокнот","Работаю",false,false,true,true,false,false);
@@ -295,6 +386,15 @@ internal sealed class SemanticSessionOverlay : Window
                 if(height<=0 || height>500 || compact&&height>90 || !compact&&height<100)
                     throw new InvalidOperationException($"Unexpected session overlay dimensions: {height}");
                 card.Arrange(new Rect(0,0,overlay.Width,height));card.UpdateLayout();
+                foreach(var button in new[]{overlay.expand,overlay.stop,overlay.microphone,overlay.chatMic})
+                {
+                    if(button.Visibility!=Visibility.Visible)continue;
+                    if(button.Content is not System.Windows.Shapes.Path glyph||button.ActualWidth<30||button.ActualHeight<30)
+                        throw new InvalidOperationException("Overlay header must retain a real vector button with a usable hit area.");
+                    var center=glyph.TransformToAncestor(button).Transform(new System.Windows.Point(glyph.ActualWidth/2,glyph.ActualHeight/2));
+                    if(Math.Abs(center.X-button.ActualWidth/2)>1.5||Math.Abs(center.Y-button.ActualHeight/2)>1.5)
+                        throw new InvalidOperationException("Overlay header icon is not centered.");
+                }
                 var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(overlay.Width),
                     (int)Math.Ceiling(height),96,96,System.Windows.Media.PixelFormats.Pbgra32);
                 bitmap.Render(card);
@@ -304,6 +404,12 @@ internal sealed class SemanticSessionOverlay : Window
                 encoder.Save(output);
             }
             Capture("overlay-compact.png",true);
+            if(overlay.chatMic.Visibility!=Visibility.Visible||overlay.microphone.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("ChatGPT microphone must be explanatory only.");
+            overlay.chatMic.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent));
+            if(!overlay.expanded||localMute!=0||screenToggles!=0)
+                throw new InvalidOperationException("ChatGPT microphone help altered a permission.");
+            overlay.SetExpanded(false);
             if(overlay.details.Visibility!=Visibility.Collapsed||overlay.expanded||overlay.Width>360)
                 throw new InvalidOperationException("Overlay did not start as a compact strip.");
             overlay.Update(false,true,"QA","QA",false,false,false,false,false,false);
@@ -318,8 +424,17 @@ internal sealed class SemanticSessionOverlay : Window
             if(overlay.meter.Visibility!=Visibility.Visible||overlay.levelBars[3].ScaleY<.7)
                 throw new InvalidOperationException("Inline local voice meter does not reflect actual supplied level.");
             Capture("overlay-voice-inline-local.png",true);
+            if(overlay.chatMic.Visibility!=Visibility.Collapsed||overlay.microphone.Visibility!=Visibility.Visible||overlay.frames.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("Local overlay must not expose ChatGPT mic or screen sharing.");
+            overlay.SetLevel(.25);
+            if(Math.Abs(overlay.levelBars[3].ScaleY-(.12+.88*.25))>.001||
+                Math.Abs(overlay.levelBars[2].ScaleY-(.12+.88*.75))>.001)
+                throw new InvalidOperationException("Voice history does not reflect measured samples.");
+            overlay.microphone.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent));
+            if(localMute!=1||screenToggles!=0)throw new InvalidOperationException("Local mute must be independent of screen scope.");
+            overlay.SetExpanded(true);Capture("overlay-local-expanded.png",false);overlay.SetExpanded(false);
             overlay.SetLevel(0);
-            if(overlay.levelBars[3].ScaleY!=.12)
+            if(overlay.levelBars.Any(x=>x.ScaleY!=.12))
                 throw new InvalidOperationException("Inline meter did not clear to zero.");
             overlay.SetPeakEnabled(true);
             overlay.Update(false,true,"Блокнот","Работаю",false,false,true,true,false,false);
@@ -333,6 +448,24 @@ internal sealed class SemanticSessionOverlay : Window
             overlay.SetExpanded(false);
             if(overlay.details.Visibility!=Visibility.Collapsed||overlay.details.HasAnimatedProperties)
                 throw new InvalidOperationException("Collapsed or reduced-motion overlay retained animations.");
+            // Render actual WPF visuals in both consumer themes into the disposable
+            // QA profile. Do not write a preference or query a microphone.
+            var appearance=ConsumerAppearance.Read();var app=System.Windows.Application.Current;
+            try
+            {
+                foreach(string theme in new[]{"light","dark"})
+                {
+                    (appearance with {Theme=theme,SeasonalThemes=false}).ApplySeason(app,new DateTime(2026,1,1));
+                    overlay.RefreshGlass();
+                    overlay.Update(false,true,"QA fixture","Working",false,false,true,true,false,false);
+                    Capture("overlay-chat-"+theme+".png",true);
+                    overlay.SetExpanded(true);Capture("overlay-chat-details-"+theme+".png",false);overlay.SetExpanded(false);
+                    overlay.Update(true,true,"QA fixture","Listening",true,true,false,false,false,true);
+                    overlay.SetLevel(.65);Capture("overlay-local-"+theme+".png",true);
+                    overlay.SetExpanded(true);Capture("overlay-local-details-"+theme+".png",false);overlay.SetExpanded(false);
+                }
+            }
+            finally{appearance.ApplySeason(app,DateTime.Today);overlay.RefreshGlass();}
             overlay.stop.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent));
             if(stopped!=1)throw new InvalidOperationException("Compact Stop not wired.");
         }
@@ -347,8 +480,9 @@ internal sealed class SemanticSessionOverlay : Window
     }
     private static W.Button Button(string label,string id,Action action)
     {
-        var button=new W.Button{Content=label,Padding=new(10,6,10,6),Margin=new(0,4,5,1),MinHeight=32};
-        button.SetResourceReference(StyleProperty,"QuietButtonStyle");
+        var button=new W.Button{Content=label,Padding=new(11,7,11,7),Margin=new(0,3,4,1),MinHeight=35,
+            HorizontalContentAlignment=System.Windows.HorizontalAlignment.Center,VerticalContentAlignment=System.Windows.VerticalAlignment.Center};
+        button.SetResourceReference(StyleProperty,"OverlayControlStyle");
         AutomationProperties.SetAutomationId(button,id);
         button.Click+=(_,_)=>action();return button;
     }
@@ -372,16 +506,16 @@ internal sealed class SemanticSessionOverlay : Window
         syncing=true;
         try
         {
-            title.Text=localVoice?T("OpsDock · Локально","OpsDock · Local"):"OpsDock · ChatGPT";
-            if(localVoice&&!SystemParameters.HighContrast)
-                modeMark.Background=new SolidColorBrush(System.Windows.Media.Color.FromRgb(28,152,117));
-            else modeMark.SetResourceReference(W.Border.BackgroundProperty,"AccentBrush");
+            title.Text=localVoice?T("Локально","Local"):"ChatGPT";
+            modeGlyph.Data=Geometry.Parse(localVoice?"M9,5 A3,3 0 0 1 15,5 V12 A3,3 0 0 1 9,12 Z M6,11 V12 A6,6 0 0 0 18,12 V11 M12,18 V21 M9,21 H15":"M5,5 H19 V15 H12 L7,19 V15 H5 Z M9,9 H15 M9,12 H13");
+            modeGlyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,localVoice?"SuccessBrush":"AccentBrush");
+            statusDot.SetResourceReference(W.Border.BackgroundProperty,active?"SuccessBrush":"SecondaryTextBrush");
             SetIcon(chatMic,"chatmic");
-            scope.Text=T("Управление: ","Controlling: ")+scopeLabel;
-            status.Text=recording?T("Слушаю…","Listening…"):active?T("В работе","Active"):T("Ожидаю запуска","Waiting");
+            scope.Text=scopeLabel;scope.ToolTip=scopeLabel;
+            status.Text=recording?T("Слушаю…","Listening…"):active?T("В работе","Active"):T("Ожидаю","Waiting");
             status.ToolTip=stateText;
-            capability.Text=localVoice?T("Голос работает на компьютере. Экран не передаётся.","Voice runs on this computer; no screen sharing."):
-                T("Микрофон и разговор включаются в ChatGPT. Здесь можно остановить управление и включить показ экрана.","Manage voice and mute in ChatGPT. Here you can stop control or enable screen sharing.");
+            capability.Text=localVoice?T("Голос обрабатывается на ПК. Экран не передаётся.","Voice stays on this PC. No screen sharing."):
+                T("Микрофон переключается в ChatGPT. Показ экрана — здесь.","Mute in ChatGPT. Screen sharing here.");
             levelMotion=ConsumerAppearance.Read().LiveBackground;
             chatModeActive=!localVoice&&active;
             if(!chatModeActive&&peakRequested)StopPeak();
@@ -420,6 +554,7 @@ internal sealed class SemanticSessionOverlay : Window
     {
         peakOptOut=!enabled;
         if(!enabled){StopPeak();meterSlot.Visibility=Visibility.Collapsed;return;}
+        if(chatModeActive){meterSlot.Visibility=Visibility.Visible;meterUnavailable.Visibility=Visibility.Visible;}
         EnsurePeak();
     }
     private void EnsurePeak()
@@ -463,13 +598,15 @@ internal sealed class SemanticSessionOverlay : Window
 
     internal void SetLevel(double value)
     {
-        // Each bar represents the actual amplitude with a fixed visual
-        // envelope. No synthetic/frequency data or ChatGPT voice is claimed.
+        // Center is the newest measured peak, outer pairs are the previous
+        // three measured peaks. Not a spectrum or ChatGPT audio stream.
         double level=double.IsFinite(value)?Math.Clamp(value,0,1):0;
+        if(level==0)Array.Clear(peakHistory);
+        else{Array.Copy(peakHistory,0,peakHistory,1,peakHistory.Length-1);peakHistory[0]=level;}
         for(int i=0;i<levelBars.Length;i++)
         {
             var transform=levelBars[i];
-            double target=.12+.88*level*(1-.18*Math.Abs(i-3));
+            double target=.12+.88*peakHistory[Math.Abs(i-3)];
             if(level>0&&levelMotion&&IsVisible&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast)
                 transform.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(transform.ScaleY,target,TimeSpan.FromMilliseconds(70)));
             else{transform.BeginAnimation(ScaleTransform.ScaleYProperty,null);transform.ScaleY=target;}

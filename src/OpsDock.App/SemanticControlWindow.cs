@@ -42,6 +42,10 @@ internal sealed class SemanticControlWindow : Window
 
     private readonly W.ComboBox assistantMode = new() { MinHeight=34,SelectedIndex=0 };
     private readonly W.ComboBox scopeMode = new() { MinHeight = 34, SelectedIndex = 0 };
+    private readonly W.ComboBox connectionChoice=new(){MinHeight=38,SelectedIndex=0,Margin=new(0,0,0,8)};
+    private int connectionSelection;
+    private bool UseWebConnection=>connectionSelection==0;
+    private Uri? ActiveWebOrigin=>!LocalMode&&UseWebConnection?webOrigin:null;
     private sealed class LaunchShare(IUriLauncher launcher,string url)
     {
         internal readonly CancellationTokenSource Stop=new();
@@ -63,7 +67,7 @@ internal sealed class SemanticControlWindow : Window
     private readonly WindowsStartAppCatalog appCatalog=new();
     private AppLaunchPicker? appPicker;
     // Browser app-launch remains opt-in until separate v10 relay/SQL is reviewed.
-    private bool AppModeAvailable=>webOrigin is null||Environment.GetEnvironmentVariable("OPSDOCK_APP_LAUNCH_ENABLED")=="true";
+    private bool AppModeAvailable=>!UseWebConnection||ActiveWebOrigin is not null&&Environment.GetEnvironmentVariable("OPSDOCK_APP_LAUNCH_ENABLED")=="true";
     private bool SessionExists=>share is not null||launchShare is not null||appShare is not null;
     private readonly W.ComboBox launchSite=new(){MinHeight=36,Visibility=Visibility.Collapsed,SelectedIndex=-1,Margin=new(0,7,0,4)};
 #if OPSDOCK_CONSUMER_VALIDATION
@@ -72,15 +76,15 @@ internal sealed class SemanticControlWindow : Window
     private string? SelectedLaunchUrl=>launchSite.SelectedIndex switch{0=>LaunchContract.Youtube,1=>LaunchContract.Yandex,_=>null};
     private string[] ScopeChoices(bool local)
     {
-        string[] choices=[T("Одно окно","One window"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
+        string[] choices=[T("Одно окно · элементы интерфейса","One window · UI controls"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
         if(local)return choices;
-        string[] remote=webOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
-            [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно + показ","One window + sharing"),T("Одно окно + показ и действия по изображению","One window + sharing and image actions")];
+        string[] remote=ActiveWebOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
+            [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно · только изображение","One window · view only"),T("Одно окно · изображение и клики","One window · image + actions")];
         return AppModeAvailable?[..remote,T("Открыть приложение один раз","Open one app once")]:remote;
     }
-    private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 148 };
-    private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 130 };
-    private readonly W.ListBox controls = new() { MinHeight = 96, MaxHeight = 180 };
+    private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 220 };
+    private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 180 };
+    private readonly W.ListBox controls = new() { MinHeight = 96, MaxHeight = 220 };
     private readonly W.ComboBox kinds = new() { MinHeight = 34 };
     private readonly W.TextBox value = new() { MinHeight = 34, MaxLength = 1024 };
     private readonly W.TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,8,0,8) };
@@ -148,7 +152,7 @@ internal sealed class SemanticControlWindow : Window
     private bool hiddenForOverlay,fixtureQaRunning;
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
-    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => webOrigin is null ? "app-launch" : "visual", 6 => "coordinate", 7 => "app-launch", _ => "window" };
+    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => ActiveWebOrigin is null ? "app-launch" : "visual", 6 => "coordinate", 7 => "app-launch", _ => "window" };
     private bool closed;
     private bool scanningWindows;
     private static int nativeOperation;
@@ -194,6 +198,8 @@ internal sealed class SemanticControlWindow : Window
         scopeCard.Children.Add(scopeMode);
         AutomationProperties.SetAutomationId(windows,"SemanticWindows");
         AutomationProperties.SetAutomationId(monitors,"SemanticMonitors");
+        AutomationProperties.SetName(windows,T("Доступные окна","Available windows"));
+        AutomationProperties.SetName(monitors,T("Доступные мониторы","Available monitors"));
         foreach(var list in new[]{windows,monitors,controls}) ThemeList(list); windows.DisplayMemberPath="Title"; monitors.DisplayMemberPath="Id";
         scopeCard.Children.Add(windows);
         scopeCard.Children.Add(monitors);
@@ -222,14 +228,40 @@ internal sealed class SemanticControlWindow : Window
         scopeCard.Children.Add(start);scopeCard.Children.Add(arm);
         scopeCard.Children.Add(Row(refresh,stop));
         var connection = new W.StackPanel();
-        connectionTitle=Heading(T("Подключить ChatGPT","Connect ChatGPT")); connection.Children.Add(connectionTitle);
+        connection.Children.Add(Heading(T("Подключение","Connection")));
+        connectionChoice.ItemsSource=new[]{T("ChatGPT Web","ChatGPT Web"),T("Codex / локальный MCP","Codex / local MCP")};
+        connectionChoice.SelectedIndex=0;
+        AutomationProperties.SetAutomationId(connectionChoice,"SemanticConnectionChoice");
+        AutomationProperties.SetName(connectionChoice,T("Инструкция подключения","Connection instructions"));
+        connection.Children.Add(connectionChoice);
+        var webConnection=new W.StackPanel();
+        var codexConnection=new W.StackPanel{Visibility=Visibility.Collapsed};
+        connection.Children.Add(webConnection);connection.Children.Add(codexConnection);
+        // Transport can change only while stopped and not pairing. Reset local
+        // scope selection; do not carry a previous selection into a different path.
+        connectionChoice.SelectionChanged+=(_,_)=>{
+            int wanted=connectionChoice.SelectedIndex;
+            if(wanted is not (0 or 1)||SessionExists||linkStop is not null)
+            {
+                if(connectionChoice.SelectedIndex!=connectionSelection)connectionChoice.SelectedIndex=connectionSelection;
+                return;
+            }
+            if(connectionSelection==wanted)return;
+            connectionSelection=wanted;
+            webConnection.Visibility=UseWebConnection?Visibility.Visible:Visibility.Collapsed;
+            codexConnection.Visibility=UseWebConnection?Visibility.Collapsed:Visibility.Visible;
+            scopeMode.ItemsSource=ScopeChoices(LocalMode);scopeMode.SelectedIndex=0;
+            windows.SelectedIndex=-1;monitors.SelectedIndex=-1;launchSite.SelectedIndex=-1;
+            ApplyMode();UpdateButtons();
+        };
+        connectionTitle=Heading(T("Подключить ChatGPT","Connect ChatGPT")); webConnection.Children.Add(connectionTitle);
         setupHint=new W.TextBlock{Text=webOrigin is null?
             T("Веб-сервис пока не настроен. Эта тестовая сборка не подключается к обычному чату в браузере.",
             "The web service is not configured. This test build cannot connect to ordinary web chat."):
             T("Войди в браузере, чтобы привязать этот компьютер. Управление не начнётся автоматически.","Sign in in your browser to link this computer. Control does not start automatically."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,8)};
         setupHint.ToolTip=T("Лимиты зависят от тарифа и модели ChatGPT.","Usage limits depend on your ChatGPT plan and model.");
-        setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(setupHint);
+        setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webConnection.Children.Add(setupHint);
         if(webOrigin is { } origin)
         {
             var add=Button(T("Скопировать адрес для ChatGPT","Copy ChatGPT address"),"SemanticCopyWebAddress",()=>
@@ -241,19 +273,19 @@ internal sealed class SemanticControlWindow : Window
             });
             ReadDevice();
             deviceStatus=new W.TextBlock{FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,5,0,2)};
-            deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");connection.Children.Add(deviceStatus);
+            deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webConnection.Children.Add(deviceStatus);
             linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>LinkWebDeviceAsync(origin));
             unlinkDevice=Button(T("Отвязать","Unlink"),"SemanticUnlinkDevice",()=>UnlinkWebDeviceAsync(origin));
             linkDevice.ClearValue(StyleProperty);linkDevice.MinHeight=44;linkDevice.Margin=new Thickness(0,6,0,6);
-            connection.Children.Add(webSetup);
+            webConnection.Children.Add(webSetup);
             var pluginHelp=new W.TextBlock{Text=T("Добавь OpsDock в плагины ChatGPT один раз, если ещё не добавил. Codex запускать не нужно.", "Add OpsDock to your ChatGPT plugins once, if you have not done so. No need to launch Codex."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
             pluginHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
-            webSettings.Children.Add(pluginHelp);
-            webSettings.Children.Add(add);
+            webConnection.Children.Add(pluginHelp);
+            webConnection.Children.Add(add);
             webSettings.Children.Add(unlinkDevice);
             
         }
-        connection.Children.Add(pairing);
+        webConnection.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
         pairingCode.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
         pairingCode.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
@@ -267,7 +299,7 @@ internal sealed class SemanticControlWindow : Window
         AutomationProperties.SetAutomationId(pairingCopy,"SemanticPairingCopyCode");
         pairingCopy.Click+=(_,_)=>CopyPairingCode();
         pairingCodePanel.Children.Add(pairingCode);pairingCodePanel.Children.Add(pairingCopy);
-        connection.Children.Add(pairingCodePanel);
+        webConnection.Children.Add(pairingCodePanel);
         pairingAddress.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
         pairingAddress.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
         pairingAddress.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
@@ -278,21 +310,26 @@ internal sealed class SemanticControlWindow : Window
         var copyAddress=Button(T("Копировать ссылку","Copy link"),"SemanticPairingCopyAddress",()=>{
             if(verificationUri is not null)System.Windows.Clipboard.SetText(verificationUri.AbsoluteUri);
             return Task.CompletedTask;});
-        browserPanel.Children.Add(Row(reopen,copyAddress));connection.Children.Add(browserPanel);
+        browserPanel.Children.Add(Row(reopen,copyAddress));webConnection.Children.Add(browserPanel);
         if(webOrigin is not null)
         {
-            webHelp=new W.Expander{Header=T("Подключение и помощь","Connection and help"),Content=webSettings,IsExpanded=false,Margin=new(0,6,0,0)};
+            webHelp=new W.Expander{Header=T("Управление привязкой","Manage connection"),Content=webSettings,IsExpanded=false,Margin=new(0,6,0,0)};
             webHelp.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
-            connection.Children.Add(webHelp);
+            webConnection.Children.Add(webHelp);
         }
-        copy = Button(T("Скопировать команду Codex", "Copy Codex command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
-        copyConfig=Button(T("Скопировать данные для ChatGPT Desktop","Copy ChatGPT Desktop setup"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
-        copy.ToolTip=T("Команда для Codex: один раз подключает OpsDock в локальном клиенте. Не нужна в обычном ChatGPT.","One-time Codex command for connecting OpsDock locally. Not needed in ordinary ChatGPT.");
-        copyConfig.ToolTip=T("Копирует JSON для локального MCP-плагина ChatGPT Desktop. Нужен только поддерживаемый локальный исполнитель; не для сайта.","Copies JSON for a desktop MCP plugin. Requires supported local execution; not for the website.");
+        copy = Button(T("Скопировать команду Codex", "Copy Codex terminal command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
+        copyConfig=Button(T("Скопировать JSON локального MCP","Copy local MCP JSON"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
+        copy.ToolTip=T("Выполни команду в терминале один раз, чтобы добавить локальный сервер OpsDock в Codex.","Run once in a terminal to add the local OpsDock server to Codex.");
+        copyConfig.ToolTip=T("JSON содержит путь к OpsDock.SemanticMcp.exe и параметр --config с путём к настройкам. Для совместимого локального MCP-клиента.","JSON contains the OpsDock.SemanticMcp.exe path and --config argument. For a compatible local MCP client.");
+        codexConnection.Children.Add(Heading(T("Codex","Codex")));
+        var codexHelp=new W.TextBlock{Text=T("1. Скопируй команду. 2. Выполни её в терминале один раз. 3. Открой новый чат Codex. Привязка Web не нужна.","1. Copy the command. 2. Run it once in a terminal. 3. Open a new Codex chat. No Web device link needed."),
+            TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,7)};
+        codexHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
+        codexConnection.Children.Add(codexHelp);codexConnection.Children.Add(copy);
         var advanced=new W.StackPanel{Margin=new(4,4,0,0)};
-        advanced.Children.Add(new W.TextBlock{Text=T("Только для установленного клиента с локальным исполнителем. В обычном браузере не работает.","Only for a desktop client with local execution. Not for ordinary web chat."),TextWrapping=TextWrapping.Wrap,FontSize=12});
-        advanced.Children.Add(copyConfig);advanced.Children.Add(copy);
-        var localTools=new W.Expander{Header=T("Дополнительное локальное подключение","Advanced local connection"),Content=advanced,IsExpanded=false};
+        advanced.Children.Add(new W.TextBlock{Text=T("Если клиент поддерживает локальные MCP, скопируй JSON и используй command и args при добавлении сервера. Для браузера не подходит.","If your client supports local MCP, copy JSON and use command and args when adding a server. Not for the browser."),TextWrapping=TextWrapping.Wrap,FontSize=12});
+        advanced.Children.Add(copyConfig);
+        var localTools=new W.Expander{Header=T("Другие локальные MCP-клиенты","Other local MCP clients"),Content=advanced,IsExpanded=false};
         localTools.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush"); foreach(var text in advanced.Children.OfType<W.TextBlock>())text.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush"); localTools.ToolTip=T("Не нужно для сайта ChatGPT. Только локальные клиенты и Codex.","Not needed for ChatGPT web; local clients and Codex only.");
         localTools.Margin=new(0,8,0,0);
         localTools.Expanded+=(_,_)=>{
@@ -302,7 +339,7 @@ internal sealed class SemanticControlWindow : Window
         var advancedCard=new W.Border{CornerRadius=new(11),BorderThickness=new(1),Padding=new(9,6,9,7),Margin=new(0,5,0,0),Child=localTools};
         advancedCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
         advancedCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
-        if(webOrigin is null)connection.Children.Add(advancedCard);else webSettings.Children.Add(advancedCard);
+        codexConnection.Children.Add(advancedCard);
         connectionCard=Card(connection);
         scopeSurface=Card(scopeCard);body.Children.Add(scopeSurface);body.Children.Add(connectionCard);
         var actions = new W.StackPanel();
@@ -387,8 +424,13 @@ internal sealed class SemanticControlWindow : Window
         info.Environment["OPSDOCK_QA_RESULT_FILE"]=resultPath;
         using var fixture=Process.Start(info)??throw new InvalidOperationException("Fixture did not start.");
         fixtureQaRunning=true;
+        int previousTransport=connectionSelection;
+        var previousBinding=webDevice;
         try
         {
+            connectionChoice.SelectedIndex=1;webDevice=null;
+            if(UseWebConnection||ActiveWebOrigin is not null)
+                throw new InvalidOperationException("Local QA selected a web transport.");
             SemanticWindowBackend.Target? target=null;
             for(int attempt=0;attempt<30 && target is null;attempt++)
             {
@@ -527,6 +569,7 @@ internal sealed class SemanticControlWindow : Window
                 throw new InvalidOperationException("Local voice scope leaked MCP/frame or activated microphone.");
             if(!IsOk(await RouteAsync(new("stop"),CancellationToken.None)))throw new InvalidOperationException("Local session Stop failed.");
             assistantMode.SelectedIndex=0;
+            if(webOrigin is not null)connectionChoice.SelectedIndex=0;
             windows.SelectedItem=target;UpdateButtons();Start(remoteArm:true);
             if(share is not {Active:false,LocalVoice:false} webShare || connectionHost is null)
                 throw new InvalidOperationException("Web synthetic share not armed.");
@@ -541,6 +584,7 @@ internal sealed class SemanticControlWindow : Window
                 if(System.IO.File.ReadAllText(resultPath)!="2"||IsOk(await SendWireAsync(new("observe"))))
                     throw new InvalidOperationException("Web synthetic count/Stop mismatch.");
             }
+            connectionChoice.SelectedIndex=1;
             scopeMode.SelectedIndex=4;launchSite.SelectedIndex=0;
             var fake=new QaUriLauncher();qaUriLauncher=fake;UpdateButtons();Start(remoteArm:true);
             try
@@ -563,6 +607,7 @@ internal sealed class SemanticControlWindow : Window
             finally{Revoke("Launch QA finished.");qaUriLauncher=null;scopeMode.SelectedIndex=0;}
             if(webOrigin is { } testOrigin&&connectionHost is { } testHost)
             {
+                connectionChoice.SelectedIndex=0;
                 scopeMode.SelectedIndex=4;launchSite.SelectedIndex=1;qaUriLauncher=new QaUriLauncher();UpdateButtons();Start(remoteArm:true);
                 try
                 {
@@ -633,7 +678,7 @@ internal sealed class SemanticControlWindow : Window
         finally
         {
             Revoke("QA finished.");
-            fixtureQaRunning=false;
+            fixtureQaRunning=false;webDevice=previousBinding;connectionChoice.SelectedIndex=previousTransport;UpdateButtons();
             if(!fixture.HasExited)
             {
                 fixture.CloseMainWindow();
@@ -941,7 +986,19 @@ internal sealed class SemanticControlWindow : Window
         }
         VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
-        if(scopeMode.Items.Count!=(webOrigin is null?5:7) || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
+        if(!UseWebConnection||connectionChoice.SelectedIndex!=0)
+            throw new InvalidOperationException("Web transport must be the initial choice.");
+        var savedBinding=webDevice;
+        try
+        {
+            webDevice=null;
+            connectionChoice.SelectedIndex=1;
+            if(UseWebConnection||ActiveWebOrigin is not null||scopeSurface.Visibility!=Visibility.Visible||
+               scopeMode.SelectedIndex!=0||scopeMode.Items.Count!=6||Mode!="window"||SessionExists)
+                throw new InvalidOperationException("Local MCP transport must expose scope without web binding and without a grant.");
+        }
+        finally{connectionChoice.SelectedIndex=0;webDevice=savedBinding;UpdateButtons();}
+        if(!UseWebConnection||scopeMode.Items.Count!=ScopeChoices(LocalMode).Length || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
             throw new InvalidOperationException("Scope panel is incomplete or opened with an implicit grant.");
         if(start.Visibility!=Visibility.Collapsed||arm.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("ChatGPT mode must offer only the remote prepare action.");
@@ -1045,14 +1102,7 @@ internal sealed class SemanticControlWindow : Window
         list.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
         list.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
         list.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
-        var style=new Style(typeof(W.ListBoxItem));
-        style.Setters.Add(new Setter(W.Control.ForegroundProperty,new DynamicResourceExtension("PrimaryTextBrush")));
-        style.Setters.Add(new Setter(W.Control.PaddingProperty,new Thickness(8,6,8,6)));
-        var selected=new Trigger {Property=W.ListBoxItem.IsSelectedProperty,Value=true};
-        selected.Setters.Add(new Setter(W.Control.BackgroundProperty,new DynamicResourceExtension("SelectionBrush")));
-        selected.Setters.Add(new Setter(W.Control.ForegroundProperty,new DynamicResourceExtension("PrimaryTextBrush")));
-        style.Triggers.Add(selected);
-        list.ItemContainerStyle=style;
+
     }
     private void ApplyMode()
     {
@@ -1078,7 +1128,8 @@ internal sealed class SemanticControlWindow : Window
             "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
             "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
             "desktop"=>T("Доступ ко всем подключённым мониторам. При отдельном показе кадры содержат всё видимое.","Access to all connected monitors. Separately enabled frames contain all visible content."),
-            _=>T("Доступ только к выбранному окну. Поддерживаемые действия выполняются без отдельного подтверждения.","Only the selected window; supported actions need no separate confirmation.")
+            _=>ActiveWebOrigin is not null?T("Управление элементами выбранного окна. Для скриншотов и кликов по изображению выбери режим «Одно окно · изображение и клики».","Control UI elements in the selected window. For screenshots and pixel actions, choose “One window · image + actions”."):
+                T("Доступ только к выбранному окну. Поддерживаемые действия выполняются без отдельного подтверждения.","Only the selected window; supported actions need no separate confirmation.")
         };
         if(LocalMode)
         {
@@ -1114,17 +1165,18 @@ internal sealed class SemanticControlWindow : Window
     private void UpdateButtons()
     {
         bool exists=SessionExists;
+        connectionChoice.IsEnabled=!exists&&linkStop is null;
         bool active=share is {Active:true,Stop.IsCancellationRequested:false};
         bool ready=active && share is { Busy:false } && !NativeBusy;
         refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=launchSite.IsEnabled=!exists&&!scanningWindows;
         bool selected=Mode switch { "app-launch"=>false, "launch"=>!LocalMode&&SelectedLaunchUrl is not null, "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
             "desktop"=>availableMonitors.Count>0, _=>windows.SelectedItems.Count==1 };
-        bool webReady=webOrigin is null||fixtureQaRunning||
-            webDevice is { } linked&&PersistentDeviceClient.Valid(linked,webOrigin);
+        bool webReady=!UseWebConnection||ActiveWebOrigin is { } origin&&
+            (fixtureQaRunning||webDevice is { } linked&&PersistentDeviceClient.Valid(linked,origin));
         start.IsEnabled=!exists&&!scanningWindows&&!NativeBusy&&selected&&linkStop is null&&
             (LocalMode||connectionHost is not null&&webReady);
         RefreshDeviceUi(exists);
-        ApplyDisclosure(webOrigin is not null && webReady,exists);
+        ApplyDisclosure(ActiveWebOrigin is not null && webReady,exists);
         arm.IsEnabled=start.IsEnabled&&!LocalMode&&connectionHost is not null;
         // ChatGPT has one visible primary path: locally prepare exact scope,
         // then let semantic_start activate it. Keep start.IsEnabled as the
@@ -1142,7 +1194,7 @@ internal sealed class SemanticControlWindow : Window
 
     private void ApplyDisclosure(bool linked,bool exists)
     {
-        bool setupOnly=webOrigin is not null&&!LocalMode&&!linked&&!fixtureQaRunning&&!exists;
+        bool setupOnly=UseWebConnection&&!LocalMode&&!linked&&!fixtureQaRunning&&!exists;
         // Presentation only; existing authorization and Start guards are unchanged.
         scopeSurface.Visibility=setupOnly?Visibility.Collapsed:Visibility.Visible; MinHeight=setupOnly?330:470;
         if(webOrigin is null||linkDevice is null||webHelp is null)return;
@@ -1187,7 +1239,7 @@ internal sealed class SemanticControlWindow : Window
             return;
         }
         bool visual=Mode is "visual" or "coordinate",coordinate=Mode=="coordinate";
-        if(visual&&(!remoteArm||LocalMode||webOrigin is null))return;
+        if(visual&&(!remoteArm||LocalMode||ActiveWebOrigin is null))return;
         var targets=Mode is "window" or "windows" or "visual" or "coordinate" ? windows.SelectedItems.Cast<SemanticWindowBackend.Target>().ToArray() : [];
         var screens=Mode=="monitor" && monitors.SelectedItem is SemanticMonitor one ? new[]{one} :
             Mode=="desktop" ? availableMonitors.ToArray() : [];
@@ -1204,13 +1256,13 @@ internal sealed class SemanticControlWindow : Window
             T("Управление включено. Показ экрана выключен.","Control active. Screen sharing is off.");
         OpenOverlay(s);
         if(s.LocalVoice) EnableLocalVoice(s);
-        else if(webOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
+        else if(ActiveWebOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
         UpdateButtons();
     }
 
     private async Task<AppStatus> PrepareAppAsync(string catalogId,CancellationToken choiceStop)
     {
-        if(closed||SessionExists||LocalMode||Mode!="app-launch"||!AppModeAvailable||connectionHost is not { } host||fixtureQaRunning)return new("idle");
+        if(closed||SessionExists||LocalMode||Mode!="app-launch"||!AppModeAvailable||connectionHost is not { } host||fixtureQaRunning||UseWebConnection&&ActiveWebOrigin is null)return new("idle");
         host.Advance();
         var next=new AppShare(new AppLaunchSession(appCatalog,new WindowsStartAppLauncher()),host.Epoch);
         Volatile.Write(ref appShare,next);UpdateButtons();
@@ -1221,7 +1273,7 @@ internal sealed class SemanticControlWindow : Window
             var selected=await next.Session.PrepareLocalAsync("local-chatgpt",catalogId,next.Epoch,limit.Token);
             if(!Current()||selected.State!="armed")throw new InvalidOperationException("App unavailable.");
             PersistentDeviceClient.Grant? webGrant=null;
-            if(webOrigin is { } relay)
+            if(ActiveWebOrigin is { } relay)
             {
                 using var http=SemanticWebAgent.NewClient();
                 var binding=webDevice??throw new InvalidOperationException("Device link required.");
@@ -1263,7 +1315,7 @@ internal sealed class SemanticControlWindow : Window
 
     private void StartLaunch(string url)
     {
-        if(SessionExists||LocalMode||connectionHost is null||!LaunchContract.TryUri(url,out _))return;
+        if(SessionExists||LocalMode||connectionHost is null||UseWebConnection&&ActiveWebOrigin is null||!LaunchContract.TryUri(url,out _))return;
         IUriLauncher launcher;
 #if OPSDOCK_CONSUMER_VALIDATION
         if(fixtureQaRunning)launcher=qaUriLauncher??throw new InvalidOperationException("QA must inject the URI launcher.");
@@ -1274,7 +1326,7 @@ internal sealed class SemanticControlWindow : Window
         next.Caller=next.Grant.LocalArm("local-chatgpt",url);
         connectionHost.Advance();Volatile.Write(ref launchShare,next);
         status.Text=T("Готов открыть только выбранный сайт один раз. Жду команду ChatGPT. Стоп отменяет разрешение.","Ready to open the selected site once. Waiting for ChatGPT. Stop revokes permission.");
-        if(webOrigin is { } relay&&!fixtureQaRunning)_=PairLaunchWebAsync(next,relay);
+        if(ActiveWebOrigin is { } relay&&!fixtureQaRunning)_=PairLaunchWebAsync(next,relay);
         UpdateButtons();
     }
     private async Task<object> RouteLaunchAsync(LaunchShare s,SemanticRequest req,CancellationToken token,bool remote)
@@ -1396,7 +1448,7 @@ internal sealed class SemanticControlWindow : Window
     private async Task LinkWebDeviceAsync(Uri relay)
     {
         if(linkStop is { } existing){existing.Cancel();return;}
-        if(SessionExists||closed||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
+        if(SessionExists||closed||!UseWebConnection||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
         using var stopLink=new CancellationTokenSource();
         linkStop=stopLink;pairing.Text=T("Подключаюсь к серверу…","Connecting to server…");UpdateButtons();
         try
@@ -1699,7 +1751,7 @@ internal sealed class SemanticControlWindow : Window
         string tool=System.IO.Path.Combine(AppContext.BaseDirectory,"SemanticMcp","OpsDock.SemanticMcp.exe");
         var config=new {command=tool,args=new[]{"--config",connectionHost.ConfigPath}};
         System.Windows.Clipboard.SetText(System.Text.Json.JsonSerializer.Serialize(config,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
-        status.Text=T("Скопированы данные для установленного клиента. Для браузера они не подходят.","Copied desktop setup. Not for a web browser.");
+        status.Text=T("JSON локального MCP скопирован. Используй command и args в совместимом локальном клиенте.","Local MCP JSON copied. Use command and args in a compatible local client.");
         UpdateButtons();
     }
 

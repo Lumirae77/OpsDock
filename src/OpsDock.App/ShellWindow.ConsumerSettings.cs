@@ -85,6 +85,27 @@ public partial class ShellWindow
             TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new Thickness(0,0,0,7) };
         holidayHint.SetResourceReference(TextBlock.ForegroundProperty,"SecondaryTextBrush");
         options.Children.Add(holidayHint);
+        var startupRegistration=new StartupRegistration(new CurrentUserStartupStore(),Environment.ProcessPath);
+        var startupState=startupRegistration.Read();
+        bool startupChanged=false;
+        var startup=new System.Windows.Controls.CheckBox
+        {
+            Content=Text("Запускать OpsDock при входе в Windows","Start OpsDock when signing in to Windows"),
+            IsChecked=startupState is StartupState.Enabled or StartupState.PreviousBuild,
+            IsEnabled=startupState is StartupState.Disabled or StartupState.Enabled or StartupState.PreviousBuild,
+            Margin=new Thickness(0,8,0,6)
+        };
+        startup.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,"PrimaryTextBrush");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(startup,"ConsumerWindowsStartup");
+        startup.ToolTip=Text("Только запуск приложения. Управление и демонстрация не включаются.","Starts the application only. Control and sharing stay off.");
+        startup.Checked+=(_,_)=>startupChanged=true;startup.Unchecked+=(_,_)=>startupChanged=true;
+        options.Children.Add(startup);
+        var startupHint=new TextBlock{Text=startupState switch{
+            StartupState.PreviousBuild=>Text("Запись указывает на предыдущую сборку. Выключи и снова включи, чтобы обновить.","Previous build registered. Toggle off and on to update."),
+            StartupState.Conflict or StartupState.Unavailable=>Text("Автозапуск недоступен. Существующая запись не изменяется.","Startup setting unavailable. The existing entry is unchanged."),
+            _=>Text("Приложение запустится при входе. Сеанс управления всегда включается отдельно.","The app starts at sign-in. Control sessions always require separate preparation.")},
+            TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new Thickness(0,0,0,7)};
+        startupHint.SetResourceReference(TextBlock.ForegroundProperty,"SecondaryTextBrush");options.Children.Add(startupHint);
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = WBrushes.IndianRed };
         body.Children.Add(error);
         var done = new WButton { Content = Text("Готово", "Done"), Padding = new Thickness(12,9,12,9), FontSize = 13,
@@ -105,13 +126,18 @@ public partial class ShellWindow
                 error.Text = Text("Не удалось сохранить настройки.", "Settings could not be saved.");
                 return;
             }
+            if(startupChanged&&!startupRegistration.TrySet(startup.IsChecked==true))
+            {
+                error.Text=Text("Оформление сохранено, но автозапуск изменить не удалось.","Appearance saved, but startup registration could not be changed.");
+                return;
+            }
             window.Close();
             RefreshConsumerAtmosphere(selected.LiveBackground);
             RefreshConsumerShows();
         };
 
-        try { RefreshConsumerAtmosphere(false); window.ShowDialog(); }
-        finally { RefreshConsumerAtmosphere(ConsumerAppearance.Read().LiveBackground); }
+        try { BeginConsumerModal(); window.ShowDialog(); }
+        finally { EndConsumerModal(); }
     }
 
     private static WComboBox AddChoice(StackPanel panel, string title, string[] choices, int index)
