@@ -6,3 +6,6 @@ await db('submit',['owner','session','client','lease','id',req]);await db('compl
 assert.deepEqual(sent[0].args[5],{type:3802,value:req});assert.deepEqual(sent[1].args[3],{type:3802,value:resp});assert.match(sent[0].q,/\$6::jsonb/);console.log('PASS typed JSONB binding in submit/complete');
 await db('device_arm_launch',['device',Buffer.alloc(32),'lease',Buffer.alloc(32),Buffer.alloc(32),'https://www.youtube.com/']);
 assert.match(sent[2].q,/\$1::text,\$2::bytea,\$3::text,\$4::bytea,\$5::bytea,\$6::text/);assert.equal(sent[2].args[5],'https://www.youtube.com/');console.log('PASS typed launch arm binding');
+await db('device_arm_visual',['device',Buffer.alloc(32),'lease',Buffer.alloc(32),Buffer.alloc(32),true]);
+assert.match(sent[3].q,/\$1::text,\$2::bytea,\$3::text,\$4::bytea,\$5::bytea,\$6::boolean/);assert.equal(sent[3].args[5],true);
+await db('confirm_frame_delivery',['owner','session','client','lease','job','frame']);assert.match(sent[4].q,/\$1::uuid,\$2::uuid,\$3::uuid,\$4::text,\$5::text,\$6::text/);console.log('PASS typed visual arm and delivered-frame witness binding');

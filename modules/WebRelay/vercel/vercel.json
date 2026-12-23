@@ -40,6 +40,10 @@
       "destination": "/api/relay?route=%2Fdevice%2Farm-launch"
     },
     {
+      "source": "/device/arm-visual",
+      "destination": "/api/relay?route=%2Fdevice%2Farm-visual"
+    },
+    {
       "source": "/device/revoke",
       "destination": "/api/relay?route=%2Fdevice%2Frevoke"
     },

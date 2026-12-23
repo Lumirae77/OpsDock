@@ -3,6 +3,7 @@ import {createHash,createHmac,randomBytes,randomInt} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import postgres from 'postgres';
+import {generateFrameKey,validateEncryptedFrame,decryptFrameResult} from './frame-encryption.mjs';
 
 const hex=()=>randomBytes(32).toString('hex');
 const hash=s=>createHash('sha256').update(s).digest();
@@ -17,6 +18,19 @@ const schema=(properties,required)=>({type:'object',properties,required,addition
 const kinds=['invoke','toggle','select','expand','collapse','scroll_up','scroll_down','set_text'];
 const reportKinds=['message','question','clarification','action'];
 const launchUrls=['https://www.youtube.com/','https://music.yandex.ru/'];
+const frameId={type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'};
+const pixel={type:'integer',minimum:0,maximum:1279};
+const frameProps={frame_id:frameId,x:pixel,y:pixel};
+const coordinateKinds={click:'click',double_click:'double_click',scroll:'scroll',drag:'drag'};
+const coordinateTools=Object.entries(coordinateKinds).map(([name,kind])=>{
+ const props={...frameProps,...(kind==='scroll'?{wheel:{type:'integer',enum:[-360,-240,-120,120,240,360]}}:kind==='drag'?{to_x:pixel,to_y:pixel}:{})};
+ return {name:'semantic_'+name,title:kind==='double_click'?'Double-click selected window':kind==='click'?'Click selected window':kind==='scroll'?'Scroll selected window':'Drag in selected window',
+ description:'Execute one '+kind+' using integer pixels of the latest authorized selected-window frame, one use only. Local frame/coordinate grant required; never global coordinates. Result is dispatched, not verified. Request a new frame before another action.',inputSchema:schema(props,Object.keys(props)),annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:true}};
+});
+const visualFrameTool={name:'semantic_frame',title:'Observe authorized selected-window frame',description:'Capture one PNG image of the locally authorized single selected window only. Frame grant required; no monitor or desktop fallback. Coordinates refer to display pixels in returned frame, expire in 15 seconds.',inputSchema:empty,annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}};
+const validFrameId=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)&&s!=='00000000-0000-0000-0000-000000000000';
+const px=x=>Number.isSafeInteger(x)&&x>=0&&x<=1279;
+function coordinateArgs(kind,a){return validFrameId(a?.frame_id)&&px(a.x)&&px(a.y)&&(kind==='scroll'?exact(a,'frame_id,x,y,wheel')&&[-360,-240,-120,120,240,360].includes(a.wheel):kind==='drag'?exact(a,'frame_id,x,y,to_x,to_y')&&px(a.to_x)&&px(a.to_y):['click','double_click'].includes(kind)&&exact(a,'frame_id,x,y'));}
 const launchTool={name:'semantic_open_url',title:'Open locally approved website',description:'Open one of the two exact HTTPS website roots only with a separate locally armed single-use launch grant. Does not grant access to the browser or guarantee that the page loaded. No retry on uncertain delivery.',inputSchema:schema({url:{type:'string',enum:launchUrls}},['url']),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}};
 export const tools=[
  ['status','Read scoped session status',empty],['start','Start only explicitly armed scope',empty],
@@ -44,13 +58,13 @@ export function configFromEnv(env){
     !opaque(env.OPSDOCK_CODE_PEPPER)||!['ES256','RS256'].includes(env.OPSDOCK_JWT_ALG))throw Error('unconfigured');
  return {origin,issuer:env.SUPABASE_URL+'/auth/v1',mcp:origin+'/mcp',enroll:origin+'/enroll',
    mcpClient:env.OPSDOCK_MCP_CLIENT,nativeClient:env.OPSDOCK_ENROLL_CLIENT,alg:env.OPSDOCK_JWT_ALG,
-   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true'};
+   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true',visualEnabled:env.OPSDOCK_VISUAL_COORDINATE_ENABLED==='true'};
 }
 const signatures={
  session_active:'uuid,uuid,uuid,text',current_lease:'uuid,uuid,uuid',
  device_begin:'text,bytea,bytea,bytea',device_claim:'uuid,uuid,uuid,bytea,bytea',
  device_poll:'text,bytea,text,bytea',device_cancel:'text,bytea',device_arm:'text,bytea,text,bytea,bytea',
- device_arm_launch:'text,bytea,text,bytea,bytea,text',device_revoke:'text,bytea',submit:'uuid,uuid,uuid,text,text,jsonb',
+ device_arm_launch:'text,bytea,text,bytea,bytea,text',device_arm_visual:'text,bytea,text,bytea,bytea,boolean',confirm_frame_delivery:'uuid,uuid,uuid,text,text,text',device_revoke:'text,bytea',submit:'uuid,uuid,uuid,text,text,jsonb',
  take:'text,bytea',complete:'text,bytea,text,jsonb',result:'uuid,uuid,uuid,text,text',revoke_agent:'text,bytea'
 };
 export function dbFromEnv(env,connect=postgres){
@@ -69,8 +83,9 @@ export function dbFromEnv(env,connect=postgres){
  };
 }
 export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.issuer+'/.well-known/jwks.json'))){
- const availableTools=config.launchEnabled===true?[...tools,launchTool]:tools;
- const instructions=config.launchEnabled===true?'For explicit computer actions only, read semantic_status first. Idle requires local preparation. Start only an armed scope. For website launch use semantic_open_url only with a separate local launch-only grant for the exact URL; no browser access is granted. OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Stop on request or completion. Web frames disabled.':'For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. Start only the requested locally armed scope. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Stop on request or task completion. Web frames disabled.';
+ const baseTools=config.visualEnabled===true?tools.map(t=>t.name==='semantic_frame'?visualFrameTool:t):tools;
+ const availableTools=[...baseTools,...(config.launchEnabled===true?[launchTool]:[]),...(config.visualEnabled===true?coordinateTools:[])];
+ const instructions=config.visualEnabled===true?'For explicit PC actions, check status; ask for local preparation if idle. Start only armed scope. Window actions use fresh refs. Images and coordinates require separate local single-window grant; use integer pixels from a fresh frame, one use, then observe again. A dispatch is not verified. Launch requires distinct local exact URL grant when available. Never expand scope, use shell or retry uncertain actions. Stop on request/completion.':config.launchEnabled===true?'For explicit computer actions only, read semantic_status first. Idle requires local preparation. Start only an armed scope. For website launch use semantic_open_url only with a separate local launch-only grant for the exact URL; no browser access is granted. OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Stop on request or completion. Web frames disabled.':'For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. Start only the requested locally armed scope. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Stop on request or task completion. Web frames disabled.';
  const metadata=config.origin+'/.well-known/oauth-protected-resource/mcp';
  const reply=(status,body,headers={})=>({status,body,headers:{'Cache-Control':'no-store','Content-Type':'application/json',...headers}});
  const unauth=()=>reply(401,{error:'access_denied'},{'WWW-Authenticate':'Bearer resource_metadata="'+metadata+'"'});
@@ -113,6 +128,14 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
       if(status==='authorization_pending'||status==='slow_down')return reply(200,{status,interval:2});
       return reply(403,{error:'denied'});
     }
+    if(path==='/device/arm-visual'){
+      if(config.visualEnabled!==true)return reply(503,{error:'visual_not_provisioned'});
+      if(!opaque(token)||!opaque(body.device_id)||!exact(body,'device_id,arm_nonce,coordinate_enabled'))return unauth();
+      if(!opaque(body.arm_nonce)||typeof body.coordinate_enabled!=='boolean')return reply(400,{error:'invalid'});
+      const lease=hex(),agent_token=hex();
+      if(!await db('device_arm_visual',[body.device_id,hash(token),lease,hash(body.arm_nonce),hash(agent_token),body.coordinate_enabled]))return unauth();
+      return reply(200,{lease,agent_token,expires_in:600});
+    }
     if(path==='/device/arm-launch'){
       if(config.launchEnabled!==true)return reply(503,{error:'launch_not_provisioned'});
       if(!opaque(token)||!opaque(body.device_id)||!exact(body,'device_id,arm_nonce,url'))return unauth();
@@ -137,7 +160,11 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
       }
       if(body.op==='revoke'&&exact(body,'op,lease'))return await db('revoke_agent',args)?reply(200,{ok:true}):unauth();
       if(body.op==='complete'&&exact(body,'op,lease,id,response')&&opaque(body.id)&&object(body.response)&&Buffer.byteLength(JSON.stringify(body.response))<=262144){
-        return await db('complete',[...args,body.id,body.response])==='done'?reply(200,{ok:true}):reply(409,{error:'stale'});
+        let response=body.response;
+        if(Object.hasOwn(response,'frame')||response.status==='frame'){
+          if(config.visualEnabled!==true||!validateEncryptedFrame(response))response={ok:false,status:'frame_rejected',retry:false};
+        }
+        return await db('complete',[...args,body.id,response])==='done'?reply(200,{ok:true}):reply(409,{error:'stale'});
       }
       return reply(400,{error:'invalid'});
     }
@@ -152,23 +179,42 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     if(body.method==='ping')return rpc({});
     if(body.method==='tools/list')return rpc({tools:availableTools});
     if(body.method!=='tools/call')return err(-32601,'unknown method');
-    const op=body.params?.name?.slice(9),a=body.params?.arguments??{};
-    if(!availableTools.some(x=>x.name===body.params?.name)||!valid(op,a))return err(-32602,'invalid arguments');
-    if(op==='frame')return content({ok:false,status:'frame_disabled'});
+    const tool=body.params?.name?.slice(9),a=body.params?.arguments??{};
+    if(!availableTools.some(x=>x.name===body.params?.name))return err(-32602,'invalid arguments');
+    const kind=Object.hasOwn(coordinateKinds,tool??'')?coordinateKinds[tool]:null;
+    if(kind?!coordinateArgs(kind,a):!valid(tool,a))return err(-32602,'invalid arguments');
+    if(tool==='frame'&&config.visualEnabled!==true)return content({ok:false,status:'frame_disabled'});
+    const op=kind?'coordinate':tool;
+    const request=kind?{op,kind,...a}:{op,...a};
     const lease=await db('current_lease',who);
     if(!lease)return content({ok:op==='status'||op==='stop',status:'idle'});
-    const id=hex(),submitted=await db('submit',[...who,lease,id,{op,...a}]);
+    const id=hex();
+    // Frame private key is held only by this invocation, never persisted, logged or sent to the model.
+    let privateKey=null;
+    if(op==='frame'){const generated=generateFrameKey();privateKey=generated.privateKey;request.frame_key=generated.frame_key;}
+    const submitted=await db('submit',[...who,lease,id,request]);
     if(submitted!=='queued')return content({ok:false,status:submitted,retry:false});
     const deadline=Date.now()+28500;
-    while(Date.now()<deadline){
+    try{while(Date.now()<deadline){
       await sleep(500);
       // Reverify token/issuer and the same signed identity before delivery.
       const current=await identity(token,'mcp');
       if(current.join()!==who.join())return unauth();
       const value=await db('result',[...who,lease,id]);
-      if(value?.state==='done')return content(value.response);
+      if(value?.state==='done'){
+        if(op==='frame'){
+          const result=decryptFrameResult(value.response,privateKey,lease,id);
+          privateKey=null;
+          if(!result.isError){
+            // Image response is emitted only after exact metadata witness is activated against the same live lease and delivered job.
+            if(!await db('confirm_frame_delivery',[...who,lease,id,result.structuredContent.frame_id]))return content({ok:false,status:'access_revoked',retry:false});
+          }
+          return rpc(result);
+        }
+        return content(value.response);
+      }
       if(value?.state!=='pending')return content({ok:false,status:value?.error??'revoked',retry:false});
-    }return content({ok:false,status:'outcome_unknown',retry:false});
+    }return content({ok:false,status:'outcome_unknown',retry:false});}finally{privateKey=null;}
    }catch(e){if(path==='/device/start'||path==='/device/claim'){const code=typeof e?.code==='string'&&/^[A-Z0-9_]{2,40}$/.test(e.code)?e.code:'UNKNOWN';console.warn('opsdock.qa.failure',path,code, ['iss','aud','exp','iat','sub','session_id','client_id','role'].includes(e?.claim)?e.claim:'other', e?.payload?.aud==='authenticated'?'default_audience':'other_audience', e?.payload?.client_id===config.nativeClient?'native_client':'other_client');}return unauth()} // no secrets/provider errors exposed
  };
 }
