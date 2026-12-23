@@ -1,3 +1,4 @@
+using OpsDock.Browser;
 using OpsDock.AppLaunchPrototype;
 using OpsDock.AppLaunchPrototype.Windows;
 using OpsDock.AppLaunchPrototype.Picker;
@@ -69,7 +70,7 @@ internal sealed class SemanticControlWindow : Window
     private sealed class BrowserShare
     {
         internal readonly CancellationTokenSource Stop=new();
-        internal volatile BrowserQaSession? Session;
+        internal volatile BrowserConsumerSession? Session;
         internal bool Ready=>Session is {Current:true}&&!Stop.IsCancellationRequested;
     }
     private BrowserShare? browserShare;
@@ -84,12 +85,13 @@ internal sealed class SemanticControlWindow : Window
 #endif
         }
     }
-    private string BrowserQaLabel=>T("Вкладка браузера (тест)","Browser tab (test)");
+    private string BrowserQaLabel=>T("Вкладка браузера","Browser tab");
     private readonly WindowsStartAppCatalog appCatalog=new();
     private AppLaunchPicker? appPicker;
     // Browser app-launch remains opt-in until separate v10 relay/SQL is reviewed.
     private bool AppModeAvailable=>!UseWebConnection||ActiveWebOrigin is not null&&Environment.GetEnvironmentVariable("OPSDOCK_APP_LAUNCH_ENABLED")=="true";
     private bool SessionExists=>share is not null||launchShare is not null||appShare is not null||browserShare is not null;
+    private readonly W.Button browserSetup=new(){MinHeight=34,Visibility=Visibility.Collapsed,Margin=new(0,7,0,4)};
     private readonly W.ComboBox launchSite=new(){MinHeight=36,Visibility=Visibility.Collapsed,SelectedIndex=-1,Margin=new(0,7,0,4)};
 #if OPSDOCK_CONSUMER_VALIDATION
     private IUriLauncher? qaUriLauncher;
@@ -229,6 +231,7 @@ internal sealed class SemanticControlWindow : Window
         AutomationProperties.SetAutomationId(launchSite,"SemanticLaunchSite");
         launchSite.ToolTip=T("Только выбранный сайт, только один запуск. Никаких окон или экрана.","Only the selected website, one launch. No window or screen access.");
         scopeCard.Children.Add(launchSite);
+        browserSetup.Content=T("Настроить расширение браузера","Set up browser extension"); AutomationProperties.SetAutomationId(browserSetup,"SemanticBrowserSetup"); browserSetup.ToolTip=T("Однократная установка: в браузере открой страницу расширений, включи режим разработчика и загрузи эту папку.","One-time setup: open browser extensions, enable developer mode and load this folder."); browserSetup.Click+=(_,_)=>{status.Text=BrowserConsumerRegistration.OpenExtensionFolder()?T("Загрузи открытую папку как расширение и разреши нужный сайт.","Load the opened folder as an extension and grant the site."):T("Не удалось подготовить расширение.","Could not prepare the extension.");}; scopeCard.Children.Add(browserSetup);
         appPicker=new AppLaunchPicker(appCatalog,PrepareAppAsync,()=>Revoke(T("Разрешение запуска приложения отозвано.","App launch permission revoked."))){Visibility=Visibility.Collapsed};
         scopeCard.Children.Add(appPicker);
         scopeCard.Children.Add(scopeHint);
@@ -421,7 +424,7 @@ internal sealed class SemanticControlWindow : Window
                 Revoke(T("Разрешение открытия сайта истекло.","Website launch permission expired."));
             else if(appShare is {Ready:true} app&&!app.Current)
                 Revoke(T("Разрешение запуска приложения истекло.","App launch permission expired."));
-            else if(browserShare is {Session:{Current:false}})Revoke(T("Тестовая вкладка отключена.","QA tab disconnected."));
+            else if(browserShare is {Session:{Current:false}})Revoke(T("Вкладка отключена.","Browser tab disconnected."));
             else UpdateButtons();
         };
         timer.Start();
@@ -1152,7 +1155,7 @@ internal sealed class SemanticControlWindow : Window
             scopeMode.ItemsSource=ScopeChoices(LocalMode);
             scopeMode.SelectedIndex=index>=0&&index<wantedCount?index:0;
         }
-        launchSite.Visibility=Mode=="launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
+        launchSite.Visibility=Mode=="launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed; browserSetup.Visibility=Mode=="browser-qa"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
         if(appPicker is not null)appPicker.Visibility=Mode=="app-launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
         bool onWindows=Mode is "window" or "windows" or "visual" or "coordinate";
         windows.SelectionMode=Mode=="windows"?W.SelectionMode.Multiple:W.SelectionMode.Single;
@@ -1160,7 +1163,7 @@ internal sealed class SemanticControlWindow : Window
         monitors.Visibility=Mode=="monitor"?Visibility.Visible:Visibility.Collapsed;
         scopeHint.Text=Mode switch
         {
-            "browser-qa"=>T("Оставь локальную тестовую вкладку открытой. OpsDock подключит её автоматически.","Leave the local test tab open. OpsDock connects automatically."),
+            "browser-qa"=>T("Разреши сайты в расширении один раз. Затем выбирай вкладку прямо здесь.","Allow sites in the extension once. Then select a tab here."),
             "visual"=>T("ChatGPT сможет видеть только выбранное окно после запуска. Действия по пикселям запрещены. Не выбирай окно с личными данными.","ChatGPT can see only the selected window after start. Pixel actions are disabled. Do not select private content."),
             "coordinate"=>T("ChatGPT сможет видеть выбранное окно и выполнять одно действие по свежему кадру. Физическая мышь не двигается; другие окна недоступны. Стоп отзывает доступ.","ChatGPT can see the selected window and request one action per fresh frame. No physical mouse movement or access to other windows. Stop revokes access."),
             "app-launch"=>T("Выбери одно приложение. ChatGPT сможет открыть его один раз, но не получит доступ к новому окну.","Choose one app. ChatGPT may launch it once, without access to the new window."),
@@ -1195,7 +1198,7 @@ internal sealed class SemanticControlWindow : Window
     {
         selection.Text=Mode switch
         {
-            "browser-qa"=>T("Локальная тестовая вкладка; без доступа к другим сайтам.","Local test tab; no access to other sites."),
+            "browser-qa"=>T("Выбор вкладки появится при подготовке запуска.","Choose a browser tab when preparing the session."),
             "app-launch"=>T("Выбери приложение в списке.","Choose an app in the list."),
             "launch"=>SelectedLaunchUrl is { } site?site:T("Выбери сайт.","Choose a website."),
             "monitor"=>monitors.SelectedItem is SemanticMonitor monitor ? T("Выбран монитор: ","Selected monitor: ")+monitor.Id+" · "+monitor.Bounds.Width+"×"+monitor.Bounds.Height : T("Монитор не выбран","No monitor selected"),
@@ -1206,7 +1209,7 @@ internal sealed class SemanticControlWindow : Window
     private void UpdateButtons()
     {
         bool exists=SessionExists;
-        connectionChoice.IsEnabled=!exists&&linkStop is null;
+        connectionChoice.IsEnabled=!exists&&linkStop is null; browserSetup.IsEnabled=!exists&&linkStop is null;
         bool active=share is {Active:true,Stop.IsCancellationRequested:false};
         bool ready=active && share is { Busy:false } && !NativeBusy;
         refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=launchSite.IsEnabled=!exists&&!scanningWindows;
@@ -1570,15 +1573,23 @@ internal sealed class SemanticControlWindow : Window
     {
         if(SessionExists||!BrowserQaEnabled||connectionHost is not { } host||webDevice is not { } binding)return;
         var next=new BrowserShare();connectionHost.Advance();long epoch=host.Epoch;
-        Volatile.Write(ref browserShare,next);status.Text=T("Подключаю тестовую вкладку автоматически…","Connecting the test tab automatically…");UpdateButtons();
+        Volatile.Write(ref browserShare,next);status.Text=T("Подключаю браузер…","Connecting the browser…");UpdateButtons();
         try
         {
             using(var limit=CancellationTokenSource.CreateLinkedTokenSource(next.Stop.Token))
             {
                 limit.CancelAfter(TimeSpan.FromSeconds(65));
-                var transport=await BrowserQaPipeTransport.ConnectAsync(limit.Token);
-                if(!ReferenceEquals(browserShare,next)||next.Stop.IsCancellationRequested||host.Epoch!=epoch){transport.Dispose();return;}
-                next.Session=new BrowserQaSession(transport);BrowserQaTrace.Record("peer_connected");
+                if(!BrowserConsumerRegistration.Ensure()){Revoke(T("Сначала настрой расширение браузера.","Set up the browser extension first."));return;} var transport=await BrowserConsumerPipe.ConnectAsync(limit.Token);
+                try
+                {
+                    if(!ReferenceEquals(browserShare,next)||next.Stop.IsCancellationRequested||host.Epoch!=epoch)return;
+                    var tabs=await BrowserConsumerSession.ListLocalAsync(transport,limit.Token);
+                    if(tabs.Count==0){Revoke(T("Нет разрешённых вкладок. Разреши нужный сайт в расширении OpsDock.","No permitted tabs. Grant the site in the OpsDock extension."));return;}
+                    var choice=PickConsumerBrowserTab(tabs);
+                    if(choice is null||!ReferenceEquals(browserShare,next)||next.Stop.IsCancellationRequested||host.Epoch!=epoch)return;
+                    next.Session=await BrowserConsumerSession.BindLocalAsync(transport,choice,limit.Token);
+                }
+                finally{if(next.Session is null)transport.Dispose();}
             }
             using var client=SemanticWebAgent.NewClient();
             var grant=await PersistentDeviceClient.ArmAsync(client,binding,relay,epoch,()=>host.Epoch,next.Stop.Token);
@@ -1587,39 +1598,46 @@ internal sealed class SemanticControlWindow : Window
                 try{using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(2));using var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,grant.AgentEndpoint);request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",grant.AgentToken);request.Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{op="revoke",lease=grant.Lease}),System.Text.Encoding.UTF8,"application/json");using var ignored=await client.SendAsync(request,finish.Token);}catch(Exception){}
                 return;
             }
-            BrowserQaTrace.Record("web_armed");status.Text=T("QA-вкладка привязана. Можно запускать ChatGPT.","QA tab connected. You can start ChatGPT.");UpdateButtons();
+            status.Text=T("Вкладка подключена. Дай команду ChatGPT.","Browser tab connected. Ask ChatGPT.");UpdateButtons();
             await host.RunWebPairingAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,next.Stop.Token);
         }
-        catch(Exception){BrowserQaTrace.Record("connection_refused");if(ReferenceEquals(browserShare,next))Revoke(T("Подключение QA-вкладки остановлено.","QA tab connection stopped."));}
-        finally{if(ReferenceEquals(browserShare,next))Revoke(T("Сеанс QA-вкладки завершён.","QA tab session ended."));}
+        catch(Exception){if(ReferenceEquals(browserShare,next))Revoke(T("Браузер не подключён. Проверь расширение OpsDock.","Browser disconnected. Check the OpsDock extension."));}
+        finally{if(ReferenceEquals(browserShare,next))Revoke(T("Сеанс браузера завершён.","Browser session ended."));}
     }
+    private BrowserTabChoice? PickConsumerBrowserTab(IReadOnlyList<BrowserTabChoice> tabs)
+    {
+        var dialog=new Window{Owner=this,Title=T("Выбрать вкладку","Choose browser tab"),Width=480,Height=360,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.CanResizeWithGrip,ShowInTaskbar=false};
+        var layout=new W.DockPanel{Margin=new Thickness(16)};
+        var caption=new W.TextBlock{Text=T("Какой вкладкой управлять?","Which tab should OpsDock control?"),FontSize=17,Margin=new Thickness(0,0,0,12),TextWrapping=TextWrapping.Wrap};
+        W.DockPanel.SetDock(caption,W.Dock.Top);layout.Children.Add(caption);
+        var buttons=new W.StackPanel{Orientation=W.Orientation.Horizontal,HorizontalAlignment=System.Windows.HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
+        W.DockPanel.SetDock(buttons,W.Dock.Bottom);layout.Children.Add(buttons);
+        var choose=new W.Button{Content=T("Выбрать","Choose"),MinWidth=100,Padding=new Thickness(12,6,12,6),IsEnabled=false};
+        var cancel=new W.Button{Content=T("Отмена","Cancel"),MinWidth=90,Padding=new Thickness(12,6,12,6),Margin=new Thickness(8,0,0,0),IsCancel=true};
+        buttons.Children.Add(choose);buttons.Children.Add(cancel);
+        var list=new W.ListBox{ItemsSource=tabs,DisplayMemberPath="Display",SelectedIndex=-1};
+        layout.Children.Add(list);dialog.Content=layout;
+        list.SelectionChanged+=(_,_)=>choose.IsEnabled=list.SelectedItem is BrowserTabChoice;
+        choose.Click+=(_,_)=>dialog.DialogResult=true;
+        return dialog.ShowDialog()==true?list.SelectedItem as BrowserTabChoice:null;
+    }
+
     private async Task<object> RouteBrowserQaAsync(BrowserShare s,SemanticRequest req,CancellationToken token,bool remote)
     {
         if(!ReferenceEquals(browserShare,s)||s.Stop.IsCancellationRequested||closed)return SemanticPipeEndpoint.Error("access_revoked");
         if(req.Op=="stop")
         {
-            if(s.Session is { } st)await st.StopAsync(token);BrowserQaTrace.Record("stopped");
-            if(ReferenceEquals(browserShare,s))Revoke(T("QA-вкладка отключена.","QA tab stopped."));
+            if(s.Session is { } st)await st.StopAsync(token);
+            if(ReferenceEquals(browserShare,s))Revoke(T("Вкладка отключена.","Browser tab stopped."));
             return new{ok=true,status="stopped"};
         }
         if(!remote||req.WebJob is null||req.WebLease is null||s.Session is not {Current:true} session||token.IsCancellationRequested)return SemanticPipeEndpoint.Error("access_revoked");
-        if(req.Op=="status")return new{ok=true,status=session.Active?"active":"armed",capability="window",frameEnabled=false,coordinateEnabled=false,scope="browser-qa"};
-        if(req.Op=="start"){if(!session.Active&&!session.Start())return SemanticPipeEndpoint.Error("denied");BrowserQaTrace.Record("active");return new{ok=true,status="active"};}
-        if(req.Op=="observe")
-        {
-            var r=await session.ObserveAsync(token);if(!r.Ok)return SemanticPipeEndpoint.Error(r.Status);BrowserQaTrace.Record(r.Count==0?"observed_zero":"observed_one");
-            var info=new List<object>();if(r.Ref is { } id)info.Add(new{@ref=id,name="КЛИК",role="Button",actions=new[]{"invoke"}});
-            info.Add(new{@ref="browser-qa-counter",name="Счётчик: "+r.Count,role="Text",actions=Array.Empty<string>()});
-            return new{ok=true,status="observed",controls=info,count=r.Count,truncated=false,singleUse=true,expiresInSeconds=30};
-        }
-        if(req.Op=="action"&&req.Ref is { } reference&&req.Kind is { } kind&&req.Text is null)
-        {
-            var r=await session.InvokeAsync(reference,kind,token);BrowserQaTrace.Record(r.Ok?"invoke_dispatched":"invoke_refused");
-            return new{ok=r.Ok,status=r.Status,mustObserveAgain=true,retry=false};
-        }
-        return SemanticPipeEndpoint.Error("browser_qa_only");
+        if(req.Op=="status")return new{ok=true,status=session.Active?"active":"armed",capability="window",frameEnabled=false,coordinateEnabled=false,scope="browser-tab"};
+        if(req.Op=="start")return await session.StartAsync(token)?new{ok=true,status="active"}:SemanticPipeEndpoint.Error("denied");
+        if(req.Op=="observe")return await session.ObserveAsync(token);
+        if(req.Op=="action"&&req.Ref is { } reference&&req.Kind is { } kind)return await session.ActionAsync(reference,kind,req.Text,token);
+        return SemanticPipeEndpoint.Error("unsupported_browser_action");
     }
-
     private async Task PairWebAsync(Share s,Uri relay)
     {
         if(connectionHost is not { } host || !ReferenceEquals(share,s)||s.LocalVoice)return;

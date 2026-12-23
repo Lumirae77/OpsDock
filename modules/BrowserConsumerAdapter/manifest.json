@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "OpsDock — browser control (development)",
+  "name": "OpsDock - browser control (development)",
   "version": "0.15.0",
   "description": "Connects a locally selected browser tab to OpsDock.",
   "permissions": [
@@ -24,5 +24,6 @@
   "incognito": "not_allowed",
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzVAlBu3PHkKBH2/OXHyiQoSEpmLVYFxW/CwnG+i2UdI7JosFw4ryW7bW2kMtmpv8aKRidXnhilPP1hdGclrp1CEYjb1csg4nSVj6TzW4P5eAxERTvCow8JN46mRSt+LRdql/GPMXXOfcr4+W2rK5ncz+CoLJTHybVXL28B2QsWEnhvUTpUXDoHWh4eHRbMI5oL852ZWgSX5TP2bbO4U72D8qpQbwZWssOtHjwHoedPrd8dfs9kzpwAMq+B1L2Q7jR6dk/On7lHW9lVU7WmEw/+SS02OSYUek3n15rvBKWu4iZBJ0JIMjchmgyLdklA1MCVeHVTdbAZeTsNbYXiEWqQIDAQAB"
 }
