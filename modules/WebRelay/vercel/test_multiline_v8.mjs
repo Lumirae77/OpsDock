@@ -9,7 +9,7 @@ const db=new PGlite();await db.exec(`create role anon nologin;create role authen
  create table auth.sessions(id uuid primary key,user_id uuid not null,oauth_client_id uuid,not_after timestamptz);
  insert into auth.oauth_clients values('${M}',null),('${N}',null);
  insert into auth.sessions values('${MS}','${A}','${M}',null),('${NS}','${A}','${N}',null),('${BS}','${B}','${M}',null);`);
-for(const migration of ['../proposed_queue.sql','../../WindowActions/LaunchOnlyPrototype/DatabaseFixture/prototype_migration.sql','../VisualFixture/visual_migration.sql'])await db.exec(await fs.readFile(new URL(migration,import.meta.url),'utf8'));
+for(const migration of ['../proposed_queue.sql','../../WindowActions/LaunchOnlyPrototype/DatabaseFixture/prototype_migration.sql','../VisualFixture/visual_migration.sql','../VisualFixture/coordinate_diagnostic_migration.sql','../VisualFixture/frame_diagnostic_migration.sql'])await db.exec(await fs.readFile(new URL(migration,import.meta.url),'utf8'));
 await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[M,N]);
 const f=async(name,args)=>(await db.query('select opsdock_private.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args)).rows[0].value;
 const env={OPSDOCK_ORIGIN:'https://opsdock-example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',OPSDOCK_MCP_CLIENT:M,OPSDOCK_ENROLL_CLIENT:N,OPSDOCK_CODE_PEPPER:'9'.repeat(64),OPSDOCK_JWT_ALG:'ES256',OPSDOCK_WEB_ENABLED:'true',OPSDOCK_VISUAL_COORDINATE_ENABLED:'true',OPSDOCK_LAUNCH_ONLY_ENABLED:'true'};

@@ -12,3 +12,6 @@ Base: v9 `eb97244f1fb73b1f9e7e88c80a3145b076e4ac4e`, including the corrected liv
 1. Finish V9 visual click test, verify count 1 then Stop and no active lease; if unknown, never retry blindly.
 2. Test current V10 app picker in Windows with fake inventory/launcher, Stop and wrong ID, inspect layout; then select one real registered app locally and request one launch in Free. User verifies that the application actually opened. Explicitly select a new window for control.
 3. Test two monitors, app-specific input, browser scroll/drag and editor workflows separately. Do not equate synthetic checks with general desktop control or production release.
+
+## V9 frame refusal diagnostic compatibility
+Rebased app migration and rollback to preserve the deployed V9 bounded frame rejection reasons. 51 app relay + 207 visual + 44 multiline + 1 typed binding tests passed, and 8 frame unit tests. No V10 hosted migration or app flag activation.

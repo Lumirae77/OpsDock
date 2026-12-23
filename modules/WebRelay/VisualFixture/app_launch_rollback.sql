@@ -91,7 +91,7 @@ begin
  end if;
  if j.op='frame' then
   -- Only ciphertext is stored. The relay checks full encrypted shape before this call, and decrypts/authenticates after one-shot result delivery.
-  safe:=jsonb_build_object('ok',false,'status','frame_rejected','retry',false);
+  safe:=jsonb_build_object('ok',false,'status','frame_rejected','retry',false,'reason','database_rejected');
   f:=p_response->'frame';e:=f->'encrypted';
   if l.capability='visual-window' and l.visual_started and p_response->'ok'='true'::jsonb and p_response->>'status'='frame' and
    (select count(*) from pg_catalog.jsonb_object_keys(p_response))=3 and jsonb_typeof(f)='object' and jsonb_typeof(e)='object' and
@@ -105,13 +105,21 @@ begin
     w:=(f->>'width')::int;h:=(f->>'height')::int;sw:=(f->>'sourceWidth')::int;sh:=(f->>'sourceHeight')::int;
     captured:=pg_catalog.to_timestamp((f->>'capturedAtUnixMs')::double precision/1000);
     if w between 1 and 1280 and h between 1 and 1280 and sw>=w and sh>=h and sw::bigint*sh<=16777216 and
-       abs(w::bigint*sh-h::bigint*sw)<=greatest(sw,sh) and captured<=d+interval '2 seconds' and captured+interval '15 seconds'>d+interval '1 second' then
+       abs(w::bigint*sh-h::bigint*sw)<=greatest(sw,sh) then
+     if captured>d+interval '2 seconds' or captured+interval '15 seconds'<=d+interval '1 second' then
+      safe:=jsonb_build_object('ok',false,'status','frame_rejected','retry',false,'reason','frame_timestamp_invalid');
+     else
       safe:=p_response;
       update opsdock_private.lease set frame_id=f->>'frame_id',frame_job_id=p_id,frame_width=w,frame_height=h,
        frame_expires=least(l.expires_at,d+interval '15 seconds',captured+interval '15 seconds'),frame_delivered=false where lease_id=p_lease;
+     end if;
     end if;
    elsif p_response->'ok'='false'::jsonb then
-    safe:=jsonb_build_object('ok',false,'status',case when p_response->>'status' in ('frame_disabled','frame_scope_too_large','frame_unavailable','frame_too_large','access_revoked','frame_interrupted','frame_failed','invalid_scope','remote_start_required','local_voice_only','busy','idle','revoked','expired','outcome_unknown','not_authorized') then p_response->>'status' else 'frame_rejected' end,'retry',false);
+    if p_response->>'status' in ('frame_disabled','frame_scope_too_large','frame_unavailable','frame_too_large','access_revoked','frame_interrupted','frame_failed','invalid_scope','remote_start_required','local_voice_only','busy','idle','revoked','expired','outcome_unknown','not_authorized','coordinate_scope_required','coordinate_unavailable','frame_expired','target_changed') then
+     safe:=jsonb_build_object('ok',false,'status',p_response->>'status','retry',false);
+    elsif p_response->>'status'='frame_rejected' and p_response->>'reason'='envelope_invalid' then
+     safe:=jsonb_build_object('ok',false,'status','frame_rejected','reason','envelope_invalid','retry',false);
+    end if;
   end if;
  elsif p_response ? 'frame' or p_response->>'status'='frame' then
   safe:=jsonb_build_object('ok',false,'status','frame_rejected','retry',false);
