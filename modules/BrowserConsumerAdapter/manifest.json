@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "OpsDock — browser control (development)",
+  "version": "0.15.0",
+  "description": "Connects a locally selected browser tab to OpsDock.",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "alarms",
+    "activeTab"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.mjs",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "setup.html",
+    "default_title": "OpsDock"
+  },
+  "incognito": "not_allowed",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  }
+}

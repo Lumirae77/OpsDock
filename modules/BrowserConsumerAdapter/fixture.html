@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Consumer adapter QA</title>
+<button id="go">Add</button><button id="hidden" style="display:none">Hidden</button><button disabled>Disabled</button><input id="normal" aria-label="Note"><input value="PRIVATE_VALUE"><input type=password aria-label="Password"><input autocomplete="one-time-code" aria-label="OTP"><textarea aria-label="Message"></textarea><p id="count">0</p><pre id="result">PENDING</pre>
+<script type="module">
+import {browserDom} from './dom.mjs';
+let n=0; go.onclick=()=>{count.textContent=String(++n)};
+const result=document.getElementById('result');
+const check=(x,m)=>{if(!x)throw new Error(m)};
+try{
+ const seen=browserDom('observe');
+ check(seen.ok,'observe');
+ check(seen.controls.some(c=>c.name==='Add'&&c.actions.includes('invoke')),'visible button');
+ for(const name of ['Hidden','Disabled','Password','OTP','PRIVATE_VALUE'])check(!seen.controls.some(c=>c.name===name),'excluded '+name);
+ const add=seen.controls.find(c=>c.name==='Add');
+ check(browserDom('action',{ref:add.ref,kind:'invoke'}).status==='dispatched_unverified','invoke');
+ check(n===1,'one click'); check(!browserDom('action',{ref:add.ref,kind:'invoke'}).ok&&n===1,'replay refused');
+ const s2=browserDom('observe');const input=s2.controls.find(c=>c.name==='Note');check(input.actions.includes('set_text'),'text');
+ check(browserDom('action',{ref:input.ref,kind:'set_text',text:'Hello'}).ok&&normal.value==='Hello','input set');
+ const s3=browserDom('observe'); const gone=s3.controls.find(c=>c.name==='Add');go.replaceWith(go.cloneNode(true));
+ check(!browserDom('action',{ref:gone.ref,kind:'invoke'}).ok&&n===1,'identity changed');
+ const s4=browserDom('observe');const note=s4.controls.find(c=>c.name==='Note');normal.type='password';
+ check(!browserDom('action',{ref:note.ref,kind:'set_text',text:'never'}).ok,'sensitive mutation');
+ result.textContent='PASS consumer DOM fixture: 9 checks';
+}catch(e){result.textContent='FAIL '+e.message;}
+</script>
