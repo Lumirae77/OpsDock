@@ -66,26 +66,29 @@ internal static class BackgroundCoordinateBackend
     internal static async Task<string> DispatchAsync(Frame witness,BackgroundCoordinateRequest request,Func<bool> authorized,
         CancellationToken token,Func<Func<string>,Task<string>> runNative)
     {
-        if(!witness.Take()||request.FrameId!=witness.Id||!witness.Fresh||!authorized()||token.IsCancellationRequested||
-           !TryMap(request.X,request.Y,witness.Width,witness.Height,witness.SourceWidth,witness.SourceHeight,out var start))return "rejected";
+        if(!witness.Take()||request.FrameId!=witness.Id||
+           !TryMap(request.X,request.Y,witness.Width,witness.Height,witness.SourceWidth,witness.SourceHeight,out var start))return "not_dispatched:invalid_request";
+        if(!witness.Fresh)return "not_dispatched:frame_expired";
+        if(!authorized()||token.IsCancellationRequested)return "not_dispatched:access_revoked";
         var end=start;
-        if(request.Kind==ScopedCoordinateInput.Kind.Drag&&(!TryMap(request.ToX,request.ToY,witness.Width,witness.Height,witness.SourceWidth,witness.SourceHeight,out end)||end==start))return "rejected";
+        if(request.Kind==ScopedCoordinateInput.Kind.Drag&&(!TryMap(request.ToX,request.ToY,witness.Width,witness.Height,witness.SourceWidth,witness.SourceHeight,out end)||end==start))return "not_dispatched:invalid_request";
         bool Current()=>!token.IsCancellationRequested&&witness.Fresh&&authorized()&&witness.Anchor.Current();
         bool nativeStarted=false;
         try
         {
             // MUST be opened on the same local UI capture pipeline used for frames.
             // Never replace with CopyFromScreen or a cached/remote PNG.
-            if(!Current())return "target_changed";
+            if(!Current())return !witness.Fresh?"not_dispatched:frame_expired":"not_dispatched:scope_changed";
             using(var capture=BoundWindowCapture.OpenAfterConsent(witness.Anchor.Target.Identity,Current,preferNativePacing:false))
             {
                 var sample=await capture.PollAsync(token);
-                if(sample.Pixels is not { } pixels)return "frame_unavailable";
+                if(sample.Pixels is not { } pixels)return "not_dispatched:target_unavailable";
                 try
                 {
-                    if(!Current()||pixels.Width!=witness.SourceWidth||pixels.Height!=witness.SourceHeight||
+                    if(!Current())return !witness.Fresh?"not_dispatched:frame_expired":"not_dispatched:scope_changed";
+                    if(pixels.Width!=witness.SourceWidth||pixels.Height!=witness.SourceHeight||
                         pixels.Bgra.LongLength!=(long)pixels.Width*pixels.Height*4||
-                        Convert.ToHexString(SHA256.HashData(pixels.Bgra))!=witness.Sha)return "frame_changed";
+                        Convert.ToHexString(SHA256.HashData(pixels.Bgra))!=witness.Sha)return "not_dispatched:frame_changed";
                 }
                 finally{CryptographicOperations.ZeroMemory(pixels.Bgra);}
             }
@@ -94,14 +97,14 @@ internal static class BackgroundCoordinateBackend
             // current local grant and cancellation; no new capture mid-click/drag.
             long proofAt=Stopwatch.GetTimestamp();
             bool FrameCurrent()=>Current()&&Stopwatch.GetElapsedTime(proofAt)<TimeSpan.FromSeconds(2);
-            if(!FrameCurrent())return "frame_changed";
+            if(!FrameCurrent())return "not_dispatched:frame_expired";
             var nativeRequest=new ScopedCoordinateInput.Request(witness.Id,request.Kind,start,end,request.Wheel);
             nativeStarted=true;
             return await runNative(()=>ScopedCoordinateInput.Run(witness.DispatchWitness,nativeRequest,witness.Anchor.Endpoint,
                 FrameCurrent,Current,token)).WaitAsync(token);
         }
         catch(Exception ex) when(ex is OperationCanceledException or ElementNotAvailableException or COMException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.IO.IOException or ExternalException or System.ComponentModel.Win32Exception)
-        {return nativeStarted?"outcome_unknown":"frame_unavailable";}
+        {return nativeStarted?"outcome_unknown":"not_dispatched:target_unavailable";}
     }
     private static int[]? RootId(SemanticWindowBackend.Target target)
     {

@@ -1644,7 +1644,7 @@ internal sealed class SemanticControlWindow : Window
     {
         if(launchShare is { } launch) return await RouteLaunchAsync(launch,req,token,remote);
         if (token.IsCancellationRequested || closed || share is not { } s || s.Stop.IsCancellationRequested)
-            return SemanticPipeEndpoint.Error("access_revoked");
+            return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("access_revoked");
         if (req.Op == "stop")
         {
             Revoke(T("Управление остановлено из ChatGPT.", "Control stopped from ChatGPT."));
@@ -1653,7 +1653,7 @@ internal sealed class SemanticControlWindow : Window
         if (!s.Scope.IsCurrent())
         {
             Revoke(T("Целевое окно изменилось.", "Target changed."));
-            return SemanticPipeEndpoint.Error("target_changed");
+            return req.Op=="coordinate"?CoordinateNotDispatched("scope_changed"):SemanticPipeEndpoint.Error("target_changed");
         }
         if (req.Op == "status") return new {ok=true,status=s.Active?"active":"armed",pending=!s.Active,busy=s.Busy,mode=s.Scope.Mode,
             assistant=s.LocalVoice?"local_voice":"chatgpt",frameEnabled=s.FrameEnabled,coordinateEnabled=s.Visual&&s.CoordinateEnabled,capability=s.Visual?"visual-window":"window",scrollAllowed=s.Active};
@@ -1666,8 +1666,8 @@ internal sealed class SemanticControlWindow : Window
             UpdateButtons();
             return new {ok=true,status="active"};
         }
-        if(!s.Active)return SemanticPipeEndpoint.Error("remote_start_required");
-        if(remote&&s.LocalVoice)return SemanticPipeEndpoint.Error("local_voice_only");
+        if(!s.Active)return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("remote_start_required");
+        if(remote&&s.LocalVoice)return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("local_voice_only");
         if(req.Op!="frame"&&req.Op!="coordinate")Interlocked.Exchange(ref s.CoordinateWitness,null);
         if(req.Op=="report")
         {
@@ -1680,7 +1680,7 @@ internal sealed class SemanticControlWindow : Window
         if (s.Busy || NativeBusy)
         {
             if(req.Op is "coordinate" or "frame")Interlocked.Exchange(ref s.CoordinateWitness,null);
-            return SemanticPipeEndpoint.Error("busy");
+            return req.Op=="coordinate"?CoordinateNotDispatched("busy"):SemanticPipeEndpoint.Error("busy");
         }
         if(req.Op=="coordinate")return await CoordinateAsync(s,req,token);
         if (req.Op == "observe") return await ObserveAsync(s, token);
@@ -1760,14 +1760,22 @@ internal sealed class SemanticControlWindow : Window
         finally{s.Busy=false;if(!closed)UpdateButtons();}
     }
 
+    private static object CoordinateNotDispatched(string reason)
+    {
+        if(reason is "frame_expired" or "frame_changed" or "scope_changed" or "target_unavailable" or "input_blocked" or "access_revoked" or "busy" or "invalid_request" or "unsupported_gesture")
+            return new{ok=false,status="not_dispatched",reason,mustObserveAgain=true,retry=false};
+        return new{ok=false,status="outcome_unknown",mustObserveAgain=true,retry=false};
+    }
+
     private async Task<object> CoordinateAsync(Share s,SemanticRequest req,CancellationToken token)
     {
         // Consume on every attempt, including denied or stale. No reuse after await.
         var witness=Interlocked.Exchange(ref s.CoordinateWitness,null);
-        if(witness is null||req.Coordinate is not { } request||req.WebJob is null||req.WebLease is null||
+        if(req.Coordinate is not { } request||req.WebJob is null||req.WebLease is null||
             !s.Visual||!s.CoordinateEnabled||!s.Active||s.LocalVoice||!s.FrameEnabled||
             s.FrameLease is not { } lease||s.Scope.Mode!="window"||s.Scope.Targets.Count!=1)
-            return SemanticPipeEndpoint.Error("coordinate_disabled");
+            return CoordinateNotDispatched("access_revoked");
+        if(witness is null)return CoordinateNotDispatched("invalid_request");
         long epoch=Interlocked.Read(ref s.FrameEpoch);
         marker?.Close();marker=null;lastMarkerPoint=null;
         s.Busy=true;UpdateButtons();
@@ -1778,10 +1786,17 @@ internal sealed class SemanticControlWindow : Window
         try
         {
             string outcome=await BackgroundCoordinateBackend.DispatchAsync(witness,request,Current,limit.Token,work=>RunNative(work).WaitAsync(limit.Token));
-            if(!Current())outcome="outcome_unknown";
+            if(!Current()&&!outcome.StartsWith("not_dispatched:",StringComparison.Ordinal))outcome="outcome_unknown";
             s.Controls=[];controls.ItemsSource=null;value.Clear();
             if(outcome is "outcome_unknown" or "partial_cancelled" or "dispatched_unverified_scope_changed" or "target_changed")
                 RevokeIf(s,T("Действие не подтверждено; доступ отозван. Не повторяй автоматически.","Coordinate outcome unknown; access revoked. Do not retry."));
+            if(outcome.StartsWith("not_dispatched:",StringComparison.Ordinal))
+            {
+                string reason=outcome["not_dispatched:".Length..];
+                if(reason=="scope_changed"||!s.Scope.IsCurrent())RevokeIf(s,T("Целевое окно изменилось.","Target changed."));
+                else if(!closed) status.Text=T("Действие не отправлено: ","Action not dispatched: ")+reason;
+                return CoordinateNotDispatched(reason);
+            }
             return new{ok=outcome=="dispatched_unverified",status=outcome,mustObserveAgain=true,retry=false};
         }
         catch(Exception){RevokeIf(s,T("Действие прервано; не повторяй автоматически.","Coordinate action interrupted; do not retry."));return new{ok=false,status="outcome_unknown",mustObserveAgain=true,retry=false};}
@@ -1920,6 +1935,7 @@ internal sealed class SemanticPointerMarker : Window
     private readonly DispatcherTimer expiry;
     private readonly DispatcherTimer glideTimer;
     private long started;
+    private double durationMs=180;
     private double fromX,fromY,currentX,currentY,toX,toY;
     internal SemanticPointerMarker(int x, int y)
     {
@@ -1955,6 +1971,7 @@ internal sealed class SemanticPointerMarker : Window
     {
         if(!IsLoaded)return;
         expiry.Stop();expiry.Start();
+        if(glideTimer.IsEnabled&&toX==x&&toY==y&&animate&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast)return;
         toX=x;toY=y;
         if(!animate||!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast)
         {
@@ -1962,6 +1979,8 @@ internal sealed class SemanticPointerMarker : Window
             Place(new WindowInteropHelper(this).Handle,x,y);return;
         }
         fromX=currentX;fromY=currentY;started=Stopwatch.GetTimestamp();
+        double dx=toX-fromX,dy=toY-fromY;
+        durationMs=Math.Clamp(105+Math.Sqrt(dx*dx+dy*dy)*.20,105,235);
         glideTimer.Start();
     }
 #if OPSDOCK_CONSUMER_VALIDATION
@@ -1970,9 +1989,9 @@ internal sealed class SemanticPointerMarker : Window
 #endif
     private void GlideTick()
     {
-        double t=Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds/180d,0,1);
+        double t=Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds/durationMs,0,1);
         // Ease out from the last rendered physical position, not WPF logical coordinates.
-        double eased=1-Math.Pow(1-t,3);
+        double eased=t*t*(3-2*t);
         currentX=fromX+(toX-fromX)*eased;currentY=fromY+(toY-fromY)*eased;
         if(!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast)t=1;
         if(t>=1){currentX=toX;currentY=toY;glideTimer.Stop();}
@@ -1999,24 +2018,23 @@ internal sealed class SemanticPointerMarker : Window
     private sealed class PointerArtwork : FrameworkElement
     {
         private static readonly Geometry Silhouette = Geometry.Parse(
-            "M 8,8 L 30.5,23.2 L 21.5,24.4 L 26.4,35.8 L 23.2,37.3 L 18.3,25.9 L 11.6,32.4 Z");
-        private static readonly Geometry Facet = Geometry.Parse(
-            "M 9.7,10.5 L 27.1,22.4 L 20.0,23.4 L 18.6,24.5 Z");
+            "M 8,8 L 31,24 L 19.8,24 L 25.8,37 L 21.8,39 L 15.8,26 L 8,33 Z");
+        private static readonly DependencyProperty LightThemeProperty=DependencyProperty.Register(
+            "LightTheme",typeof(bool),typeof(PointerArtwork),
+            new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
         internal PointerArtwork()
         {
             Width=MarkerWidth;Height=MarkerHeight;
             IsHitTestVisible=false;Focusable=false;
+            // ThemeManager publishes the resolved theme (including System);
+            // dynamic resource invalidates rendering when the theme changes.
+            SetResourceReference(LightThemeProperty,"ConsumerLightWaves");
         }
 
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
             bool high=SystemParameters.HighContrast;
-            var accent=TryFindResource("AccentBrush") as SolidColorBrush;
-            var color=accent?.Color??System.Windows.Media.Color.FromRgb(101,181,217);
-            System.Windows.Media.Color Tint(byte alpha,byte target,double f)=>
-                System.Windows.Media.Color.FromArgb(alpha,(byte)(color.R+(target-color.R)*f),
-                    (byte)(color.G+(target-color.G)*f),(byte)(color.B+(target-color.B)*f));
             System.Windows.Media.Pen Outline(System.Windows.Media.Brush brush,double width)=>
                 new(brush,width){LineJoin=PenLineJoin.Miter,MiterLimit=2.5};
             if(high)
@@ -2027,24 +2045,15 @@ internal sealed class SemanticPointerMarker : Window
                 return;
             }
 
-            // Narrow, layered shadow follows the silhouette rather than a halo.
-            var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(44,0,0,0));
-            dc.PushTransform(new TranslateTransform(1.0,1.9));
-            dc.DrawGeometry(shadow,Outline(shadow,3.0),Silhouette);
+            // Neutral, restrained cursor independent of seasonal/accent colors.
+            bool light=GetValue(LightThemeProperty) is true;
+            var fill=new SolidColorBrush(light?System.Windows.Media.Colors.White:System.Windows.Media.Color.FromRgb(52,55,60));
+            var edge=new SolidColorBrush(light?System.Windows.Media.Color.FromRgb(41,45,50):System.Windows.Media.Color.FromRgb(241,244,247));
+            var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(38,0,0,0));
+            dc.PushTransform(new TranslateTransform(.7,1.2));
+            dc.DrawGeometry(shadow,Outline(shadow,1.8),Silhouette);
             dc.Pop();
-            var glass=new LinearGradientBrush{StartPoint=new System.Windows.Point(.10,0),EndPoint=new System.Windows.Point(.93,1)};
-            glass.GradientStops.Add(new GradientStop(Tint(226,255,.82),0));
-            glass.GradientStops.Add(new GradientStop(Tint(205,255,.28),.38));
-            glass.GradientStops.Add(new GradientStop(Tint(226,0,.24),1));
-            var darkEdge=new SolidColorBrush(Tint(228,0,.87));
-            var lightEdge=new SolidColorBrush(System.Windows.Media.Color.FromArgb(232,250,253,255));
-            dc.DrawGeometry(glass,Outline(darkEdge,2.4),Silhouette);
-            dc.DrawGeometry(null,Outline(lightEdge,.8),Silhouette);
-            var reflectedLight=new LinearGradientBrush(
-                System.Windows.Media.Color.FromArgb(120,255,255,255),
-                System.Windows.Media.Color.FromArgb(6,255,255,255),
-                new System.Windows.Point(0,0),new System.Windows.Point(1,1));
-            dc.DrawGeometry(reflectedLight,null,Facet);
+            dc.DrawGeometry(fill,Outline(edge,1.25),Silhouette);
         }
 #if OPSDOCK_CONSUMER_VALIDATION
         internal static void VerifyGeometry()

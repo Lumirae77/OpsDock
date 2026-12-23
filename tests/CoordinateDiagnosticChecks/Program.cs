@@ -1,0 +1,14 @@
+using System.Diagnostics;
+using OpsDock.App;
+using static OpsDock.App.ScopedCoordinateInput;
+var endpoint = new Fake();
+var witness = New();
+string RunTest(Witness w, Func<bool> proof, Func<bool>? grant=null) => Run(w,new(w.Id,Kind.Click,new(5,5),new(5,5)),endpoint,proof,grant??(()=>true),default);
+void Check(bool v,string name) { if(!v) throw new Exception(name); Console.WriteLine("PASS "+name); }
+Witness New()=>new(Guid.NewGuid(),20,20,Stopwatch.GetTimestamp());
+Check(RunTest(witness,()=>endpoint.Resolves<4)=="not_dispatched:frame_expired"&&endpoint.Deliveries==0,"proof expires during final resolve before first message");
+endpoint=new Fake(); Check(RunTest(New(),()=>true)=="dispatched_unverified"&&endpoint.Deliveries==2,"ordinary click sends exactly two messages");
+endpoint=new Fake(){Fail=true}; Check(RunTest(New(),()=>true)=="outcome_unknown"&&endpoint.Deliveries==1&&endpoint.Cancels==1,"failed first delivery unknown, cancel once");
+endpoint=new Fake(){Blocked=true}; Check(RunTest(New(),()=>true)=="not_dispatched:input_blocked"&&endpoint.Deliveries==0,"blocked point reports no dispatch");
+endpoint=new Fake(); Check(RunTest(New(),()=>true,()=>false)=="not_dispatched:access_revoked"&&endpoint.Deliveries==0,"revoked grant reports no dispatch");
+class Fake : IEndpoint { public int Resolves,Deliveries,Cancels;public bool Fail,Blocked; public bool IsCurrent()=>true; public Route? Resolve(Point p){Resolves++;return Blocked?null:new("id",(nint)1,p,p,true,"uia");} public bool Deliver(Route r,Message m){Deliveries++;return !Fail;} public bool Cancel(Route r){Cancels++;return true;} }

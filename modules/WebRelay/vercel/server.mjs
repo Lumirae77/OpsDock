@@ -31,6 +31,15 @@ const visualFrameTool={name:'semantic_frame',title:'Observe authorized selected-
 const validFrameId=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)&&s!=='00000000-0000-0000-0000-000000000000';
 const px=x=>Number.isSafeInteger(x)&&x>=0&&x<=1279;
 function coordinateArgs(kind,a){return validFrameId(a?.frame_id)&&px(a.x)&&px(a.y)&&(kind==='scroll'?exact(a,'frame_id,x,y,wheel')&&[-360,-240,-120,120,240,360].includes(a.wheel):kind==='drag'?exact(a,'frame_id,x,y,to_x,to_y')&&px(a.to_x)&&px(a.to_y):['click','double_click'].includes(kind)&&exact(a,'frame_id,x,y'));}
+const multilineTool={name:'semantic_write_empty_editor',title:'Write text in an empty document',description:'Write requested plain multiline text only in an empty, locally selected Document that currently advertises write_empty_editor. No overwrite, execute, save, clipboard or keyboard injection. Do not retry an uncertain write; only a verified receipt confirms the text.',inputSchema:schema({ref,text:{type:'string',minLength:1,maxLength:4096}},['ref','text']),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}};
+// Match native MultilineTextPolicy: UTF-16 and UTF-8 limits, LF / CRLF / TAB only for controls.
+function validEditorText(s){return typeof s==='string'&&s.length>=1&&s.length<=4096&&Buffer.byteLength(s,'utf8')<=8192&&!/[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Zl}\p{Zp}]/u.test(s.replace(/\r\n|\n|\t/g,''));}
+// Do not return or log editor contents or an optimistic native claim; only verified readback is success.
+function multilineReceipt(r){
+ const verified=r?.ok===true&&r.status==='verified'&&r.mustObserveAgain===true;
+ const known=new Set(['editor_not_empty','editor_unverified','target_changed','target_changed_after_dispatch','rejected','unsupported','dispatched_unverified','dispatched_focus_changed','access_revoked','outcome_unknown','busy','idle']);
+ return {ok:verified,status:verified?'verified':known.has(r?.status)?r.status:'outcome_unknown',mustObserveAgain:true,retry:false};
+}
 const launchTool={name:'semantic_open_url',title:'Open locally approved website',description:'Open one of the two exact HTTPS website roots only with a separate locally armed single-use launch grant. Does not grant access to the browser or guarantee that the page loaded. No retry on uncertain delivery.',inputSchema:schema({url:{type:'string',enum:launchUrls}},['url']),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}};
 export const tools=[
  ['status','Read scoped session status',empty],['start','Start only explicitly armed scope',empty],
@@ -47,6 +56,7 @@ function valid(op,a){
  if(op==='open_url')return exact(a,'url')&&launchUrls.includes(a.url);
  if(op==='point')return exact(a,'ref')&&refValid;
  if(op==='report')return exact(a,'kind,text')&&reportKinds.includes(a.kind)&&plain(a.text,512);
+ if(op==='write_empty_editor')return exact(a,'ref,text')&&refValid&&validEditorText(a.text);
  if(op==='action')return refValid&&kinds.includes(a.kind)&&(a.kind==='set_text'?exact(a,'kind,ref,text')&&plain(a.text,1024):exact(a,'kind,ref'));
  return false;
 }
@@ -58,7 +68,7 @@ export function configFromEnv(env){
     !opaque(env.OPSDOCK_CODE_PEPPER)||!['ES256','RS256'].includes(env.OPSDOCK_JWT_ALG))throw Error('unconfigured');
  return {origin,issuer:env.SUPABASE_URL+'/auth/v1',mcp:origin+'/mcp',enroll:origin+'/enroll',
    mcpClient:env.OPSDOCK_MCP_CLIENT,nativeClient:env.OPSDOCK_ENROLL_CLIENT,alg:env.OPSDOCK_JWT_ALG,
-   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true',visualEnabled:env.OPSDOCK_VISUAL_COORDINATE_ENABLED==='true'};
+   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true',visualEnabled:env.OPSDOCK_VISUAL_COORDINATE_ENABLED==='true',multilineEnabled:env.OPSDOCK_MULTILINE_EDITOR_ENABLED==='true'};
 }
 const signatures={
  session_active:'uuid,uuid,uuid,text',current_lease:'uuid,uuid,uuid',
@@ -84,8 +94,9 @@ export function dbFromEnv(env,connect=postgres){
 }
 export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.issuer+'/.well-known/jwks.json'))){
  const baseTools=config.visualEnabled===true?tools.map(t=>t.name==='semantic_frame'?visualFrameTool:t):tools;
- const availableTools=[...baseTools,...(config.launchEnabled===true?[launchTool]:[]),...(config.visualEnabled===true?coordinateTools:[])];
+ const availableTools=[...baseTools,...(config.launchEnabled===true?[launchTool]:[]),...(config.visualEnabled===true?coordinateTools:[]),...(config.multilineEnabled===true?[multilineTool]:[])];
  const instructions=config.visualEnabled===true?'For explicit PC actions, check status; ask for local preparation if idle. Start only armed scope. Window actions use fresh refs. Images and coordinates require separate local single-window grant; use integer pixels from a fresh frame, one use, then observe again. A dispatch is not verified. Launch requires distinct local exact URL grant when available. Never expand scope, use shell or retry uncertain actions. Stop on request/completion.':config.launchEnabled===true?'For explicit computer actions only, read semantic_status first. Idle requires local preparation. Start only an armed scope. For website launch use semantic_open_url only with a separate local launch-only grant for the exact URL; no browser access is granted. OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Stop on request or completion. Web frames disabled.':'For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. Start only the requested locally armed scope. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Stop on request or task completion. Web frames disabled.';
+ const modelInstructions=config.multilineEnabled===true?`For explicit PC requests check status; start only a locally armed scope. Refresh refs before each action. Write code only via semantic_write_empty_editor on an empty Document advertising it; no save or execute. ${config.visualEnabled===true?'Images and coordinates require local grant and fresh one-use frame.':'Web frames disabled.'} ${config.launchEnabled===true?'Launch only approved URL.':'Launch disabled.'} A dispatch is not verified. Do not widen scope, use shell or retry uncertain actions. Stop on request/completion.`:instructions;
  const metadata=config.origin+'/.well-known/oauth-protected-resource/mcp';
  const reply=(status,body,headers={})=>({status,body,headers:{'Cache-Control':'no-store','Content-Type':'application/json',...headers}});
  const unauth=()=>reply(401,{error:'access_denied'},{'WWW-Authenticate':'Bearer resource_metadata="'+metadata+'"'});
@@ -175,7 +186,7 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const content=(x)=>rpc({isError:x.ok!==true,content:[{type:'text',text:JSON.stringify(x)}]});
     if(body.jsonrpc!=='2.0'||typeof body.method!=='string')return err(-32600,'invalid');
     if(!Object.hasOwn(body,'id'))return {status:202,body:null,headers:{'Cache-Control':'no-store'}};
-    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions});
+    if(body.method==='initialize')return rpc({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'opsdock-web',version:'0.3.0'},instructions:modelInstructions});
     if(body.method==='ping')return rpc({});
     if(body.method==='tools/list')return rpc({tools:availableTools});
     if(body.method!=='tools/call')return err(-32601,'unknown method');
@@ -184,8 +195,9 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const kind=Object.hasOwn(coordinateKinds,tool??'')?coordinateKinds[tool]:null;
     if(kind?!coordinateArgs(kind,a):!valid(tool,a))return err(-32602,'invalid arguments');
     if(tool==='frame'&&config.visualEnabled!==true)return content({ok:false,status:'frame_disabled'});
-    const op=kind?'coordinate':tool;
-    const request=kind?{op,kind,...a}:{op,...a};
+    const op=kind?'coordinate':tool==='write_empty_editor'?'action':tool;
+    const request=kind?{op,kind,...a}:tool==='write_empty_editor'?{op,kind:'write_empty_editor',ref:a.ref,text:a.text}:{op,...a};
+    if(Buffer.byteLength(JSON.stringify(request),'utf8')>16384)return err(-32602,'invalid arguments');
     const lease=await db('current_lease',who);
     if(!lease)return content({ok:op==='status'||op==='stop',status:'idle'});
     const id=hex();
@@ -211,7 +223,7 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
           }
           return rpc(result);
         }
-        return content(value.response);
+        return content(tool==='write_empty_editor'?multilineReceipt(value.response):value.response);
       }
       if(value?.state!=='pending')return content({ok:false,status:value?.error??'revoked',retry:false});
     }return content({ok:false,status:'outcome_unknown',retry:false});}finally{privateKey=null;}

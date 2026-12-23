@@ -11,6 +11,7 @@ const db=new PGlite();await db.exec(`create role anon nologin;create role authen
 await db.exec(await fs.readFile(new URL('../proposed_queue.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../../WindowActions/LaunchOnlyPrototype/DatabaseFixture/prototype_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/visual_migration.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_migration.sql',import.meta.url),'utf8'));
 await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[M,N]);
 const f=async(name,args)=>(await db.query('select opsdock_private.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args)).rows[0].value;
 const conf=configFromEnv({OPSDOCK_ORIGIN:'https://opsdock-example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',OPSDOCK_MCP_CLIENT:M,OPSDOCK_ENROLL_CLIENT:N,OPSDOCK_CODE_PEPPER:'9'.repeat(64),OPSDOCK_JWT_ALG:'ES256',OPSDOCK_WEB_ENABLED:'true',OPSDOCK_VISUAL_COORDINATE_ENABLED:'true',OPSDOCK_LAUNCH_ONLY_ENABLED:'true'});
@@ -84,6 +85,18 @@ try{
  yes(j3.request.kind==='scroll'&&j3.request.wheel===-360,'typed scroll exact delta');await finish(arm,j3,{ok:true,status:'dispatched_unverified',mustObserveAgain:true});await scroll;
  const f4=await frame(arm);const dbl=call('/mcp',rpc('double_click',{frame_id:f4.frame_id,x:3,y:4}),mcp),j4=await take(arm);
  yes(j4.request.kind==='double_click','typed double-click exact');await finish(arm,j4,{ok:true,status:'dispatched_unverified',mustObserveAgain:true});await dbl;
+ // Receipt diagnostics must be bounded and never permit blind replay.
+ for(const reason of ['frame_expired','frame_changed','scope_changed','target_unavailable','input_blocked','access_revoked','busy','invalid_request','unsupported_gesture']){
+   const diagFrame=await frame(arm),wait=call('/mcp',rpc('click',{frame_id:diagFrame.frame_id,x:1,y:1}),mcp),diagJob=await take(arm);
+   yes((await finish(arm,diagJob,{ok:false,status:'not_dispatched',reason,detail:'PRIVATE TITLE',retry:true})).body.ok,'native refusal completes');
+   assert.deepEqual(val(await wait),{ok:false,retry:false,reason,status:'not_dispatched',mustObserveAgain:true});yes(true,'bounded pre-dispatch '+reason);
+   yes(val(await call('/mcp',rpc('click',{frame_id:diagFrame.frame_id,x:1,y:1}),mcp)).status==='denied','refusal consumes witness');
+ }
+ for(const receipt of [{ok:false,status:'not_dispatched',reason:'PRIVATE TITLE'},{ok:false,status:'outcome_unknown',reason:'input_blocked'},{ok:true,status:'not_dispatched',reason:'input_blocked'},{ok:'false',status:'not_dispatched',reason:'input_blocked'}]){
+   const diagFrame=await frame(arm),wait=call('/mcp',rpc('click',{frame_id:diagFrame.frame_id,x:1,y:1}),mcp),diagJob=await take(arm);
+   await finish(arm,diagJob,receipt);const out=val(await wait);
+   yes(out.status==='outcome_unknown'&&!out.ok&&!out.retry&&!('reason'in out),'malformed/uncertain receipt remains unknown');
+ }
  // A plaintext frame sent by a malicious/buggy native agent is never persisted.
  const plainWait=call('/mcp',rpc('frame'),mcp),plainJob=await take(arm),plain=encrypted(arm,plainJob);
  const {encrypted:ignored,...meta}=plain.response.frame;yes((await finish(arm,plainJob,{ok:true,status:'frame',frame:{...meta,data:plain.data}})).body.ok,'plaintext rejected and sanitized completion');
@@ -123,6 +136,12 @@ try{
  const revokeArm=(await call('/device/arm-visual',{...args,arm_nonce:'7'.repeat(64)},link.device_token)).body;await trip(revokeArm,'start',{}, {ok:true,status:'active'});await frame(revokeArm);
  yes((await call('/agent',{op:'revoke',lease:revokeArm.lease},revokeArm.agent_token)).body.ok,'native revoke confirmed');
  yes((await db.query('select frame_id is null and not frame_delivered as cleared from opsdock_private.lease where lease_id=$1',[revokeArm.lease])).rows[0].cleared,'native revoke clears witness metadata');
+ // Diagnostic rollback restores exact legacy complete, preserving grant and witness enforcement.
+ await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_rollback.sql',import.meta.url),'utf8'));
+ const rbArm=(await call('/device/arm-visual',{...args,arm_nonce:'8'.repeat(64)},link.device_token)).body;await trip(rbArm,'start',{}, {ok:true,status:'active'});
+ const rbFrame=await frame(rbArm),rbWait=call('/mcp',rpc('click',{frame_id:rbFrame.frame_id,x:1,y:1}),mcp),rbJob=await take(rbArm);
+ await finish(rbArm,rbJob,{ok:false,status:'not_dispatched',reason:'frame_changed'});yes(val(await rbWait).status==='outcome_unknown','diagnostic rollback restores conservative legacy outcome');
+ await trip(rbArm,'stop',{}, {ok:true,status:'stopped'});
  // Rollback in isolated DB only: no loss of native device or ordinary/launch capability.
  await db.exec(await fs.readFile(new URL('../VisualFixture/visual_rollback.sql',import.meta.url),'utf8'));
  yes((await db.query('select count(*)::int as n from opsdock_private.device')).rows[0].n===1,'rollback preserves device');

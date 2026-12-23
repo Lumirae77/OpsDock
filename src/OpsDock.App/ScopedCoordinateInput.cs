@@ -35,15 +35,18 @@ internal static class ScopedCoordinateInput
         Func<bool> grantCurrent,CancellationToken cancel)
     {
         // Every attempt consumes one local witness. No stale/replay path.
-        if(!witness.Take()||request.FrameId!=witness.Id||!witness.Fresh||!witness.Contains(request.Start)||
-           !Enum.IsDefined(request.Kind)||!Gate()) return "rejected";
-        if(request.Kind==Kind.Scroll?(request.Wheel is < -3 or > 3 or 0):request.Wheel!=0)return "rejected";
-        if(request.Kind==Kind.Drag&&(!witness.Contains(request.End)||request.End==request.Start))return "rejected";
-        if(!frameCurrent())return "rejected";
+        if(!witness.Take()||request.FrameId!=witness.Id||!witness.Contains(request.Start)||
+           !Enum.IsDefined(request.Kind)) return "not_dispatched:invalid_request";
+        if(!witness.Fresh)return "not_dispatched:frame_expired";
+        if(cancel.IsCancellationRequested||!grantCurrent())return "not_dispatched:access_revoked";
+        if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
+        if(request.Kind==Kind.Scroll?(request.Wheel is < -3 or > 3 or 0):request.Wheel!=0)return "not_dispatched:invalid_request";
+        if(request.Kind==Kind.Drag&&(!witness.Contains(request.End)||request.End==request.Start))return "not_dispatched:invalid_request";
+        if(!frameCurrent())return "not_dispatched:frame_expired";
         var first=endpoint.Resolve(request.Start);
-        if(first is null)return "rejected";
+        if(first is null)return "not_dispatched:input_blocked";
         var initial=first.Value;
-        if(request.Kind==Kind.DoubleClick&&!initial.DoubleClick)return "unsupported_double_click";
+        if(request.Kind==Kind.DoubleClick&&!initial.DoubleClick)return "not_dispatched:unsupported_gesture";
         // Preflight every drag point. Same exact child endpoint throughout.
         // No OLE / cross-child / cross-window / physical mouse capture fallback.
         List<(Point Point,uint Msg,nint W)> sequence=[];
@@ -71,10 +74,11 @@ internal static class ScopedCoordinateInput
         {
             var route=endpoint.Resolve(step.Point);
             if(!Gate()||route is not { } exact||exact.Identity!=initial.Identity||exact.Handle!=initial.Handle||exact.UiaIdentity!=initial.UiaIdentity||
-               !Pack(step.Msg==Wheel?exact.Screen:exact.Client,out nint packed))return "rejected";
+               !Pack(step.Msg==Wheel?exact.Screen:exact.Client,out nint packed))return "not_dispatched:input_blocked";
             planned.Add((step.Point,exact,new(step.Msg,step.W,packed)));
         }
-        if(!frameCurrent()||!Gate())return "rejected";
+        if(!Gate())return "not_dispatched:scope_changed";
+        if(!frameCurrent())return "not_dispatched:frame_expired";
         bool started=false,pressed=false,cancelled=false;
         string Abort(string reason)
         {
@@ -90,7 +94,9 @@ internal static class ScopedCoordinateInput
         foreach(var item in planned)
         {
             if(!Gate()||endpoint.Resolve(item.Point)!=item.Route||!Gate())
-                return started?Abort("partial_cancelled"):"rejected";
+                return started?Abort("partial_cancelled"):"not_dispatched:input_blocked";
+            // Resolve can invoke a slow UIA provider. Revalidate proof AFTER the last resolution.
+            if(!started&&!frameCurrent())return "not_dispatched:frame_expired";
             started=true;
             if(item.Message.Id is Down or Double)pressed=true;
             // A timeout may already have dispatched this message. Never retry.

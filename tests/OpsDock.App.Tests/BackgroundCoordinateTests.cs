@@ -52,8 +52,8 @@ public sealed class BackgroundCoordinateTests
     {
         var e=new FakeEndpoint();var w=new ScopedCoordinateInput.Witness(Guid.NewGuid(),200,120,Stopwatch.GetTimestamp());
         var request=new ScopedCoordinateInput.Request(w.Id,ScopedCoordinateInput.Kind.Drag,new(10,10),new(100,10));
-        Assert.Equal("rejected",ScopedCoordinateInput.Run(w,request,e,()=>true,()=>true,default));Assert.Equal(0,e.Sends);
-        Assert.Equal("rejected",ScopedCoordinateInput.Run(w,request,e,()=>true,()=>true,default));Assert.Equal(0,e.Sends);
+        Assert.Equal("not_dispatched:input_blocked",ScopedCoordinateInput.Run(w,request,e,()=>true,()=>true,default));Assert.Equal(0,e.Sends);
+        Assert.Equal("not_dispatched:invalid_request",ScopedCoordinateInput.Run(w,request,e,()=>true,()=>true,default));Assert.Equal(0,e.Sends);
     }
     private sealed class FakeEndpoint:ScopedCoordinateInput.IEndpoint
     {
