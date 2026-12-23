@@ -1,0 +1,33 @@
+import {QaSession,QA_URL} from './session.mjs';import {qaDomCommand} from './qa-dom.mjs';
+let current=null;
+const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+function badge(text){void chrome.action.setBadgeText({text});}
+function end(s,result='STOP'){if(current!==s)return;s.policy.revoke();clearTimeout(s.timer);current=null;try{s.port.disconnect()}catch{}badge(result);}
+chrome.action.onClicked.addListener(tab=>{
+  if(current){end(current);return;}
+  if(tab.url!==QA_URL||!tab.active||!Number.isSafeInteger(tab.id)){badge('NO');return;}
+  let policy,port;try{policy=new QaSession(tab,hex(),Date.now());port=chrome.runtime.connectNative('com.lumirae.opsdock.qa');}catch{badge('ERR');return;}
+  const s={policy,port,awaitingDone:false,timer:setTimeout(()=>end(s,'TIME'),30000)};current=s;badge('QA');
+  port.onDisconnect.addListener(()=>end(s,'FAIL'));
+  port.onMessage.addListener(async m=>{
+    if(current!==s)return;
+    if(s.awaitingDone){if(m&&Object.keys(m).length===3&&m.op==='done'&&m.seq===4&&m.session===policy.token)end(s,'PASS');else end(s,'FAIL');return;}
+    if(!policy.active)return;
+    try{
+      const target=await chrome.tabs.get(policy.tabId);
+      if(current!==s||!policy.accept(m,target,Date.now())){end(s,'NO');return;}
+      if(m.op==='stop'){s.awaitingDone=true;port.postMessage({op:'stopped',seq:m.seq,session:policy.token});return;}
+      const t={tabId:policy.tabId};if(policy.documentId)t.documentIds=[policy.documentId];else t.frameIds=[0];
+      const results=await chrome.scripting.executeScript({target:t,func:qaDomCommand,args:[m.op],world:'ISOLATED'});
+      if(current!==s||!policy.active)return;
+      if(results.length!==1||results[0].frameId!==0){end(s,'NO');return;}
+      const r={...results[0].result,documentId:results[0].documentId};
+      if(!policy.complete(m.seq,r)){port.postMessage({op:'failed',seq:m.seq,session:policy.token});end(s,'FAIL');return;}
+      port.postMessage({op:'result',seq:m.seq,session:policy.token,count:r.count});
+    }catch{end(s,'ERR');}
+  });
+  port.postMessage({op:'hello',session:policy.token,protocol:1});
+});
+chrome.tabs.onUpdated.addListener((id,change)=>{if(current?.policy.tabId===id&&(change.url!==undefined||change.status==='loading'))end(current);});
+chrome.tabs.onRemoved.addListener(id=>{if(current?.policy.tabId===id)end(current);});
+chrome.tabs.onActivated.addListener(info=>{if(current&&info.windowId===current.policy.windowId&&info.tabId!==current.policy.tabId)end(current);});
