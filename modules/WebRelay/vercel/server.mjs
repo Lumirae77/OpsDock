@@ -1,4 +1,5 @@
 import supabaseCa from './supabase-ca.mjs';
+import {invokeSequenceTool,invokeSequenceWithVerificationTool,validSequenceArgs,sequenceReceipt} from './invoke-sequence.mjs';
 import {createHash,createHmac,randomBytes,randomInt} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
@@ -50,13 +51,14 @@ export const tools=[
  ['report','Brief non-executing update without secrets',schema({kind:{type:'string',enum:reportKinds},text:{type:'string',maxLength:512}},['kind','text'])],
  ['stop','Revoke current grant',empty]
 ].map(([op,description,inputSchema])=>({name:'semantic_'+op,description,inputSchema}));
-function valid(op,a){
+function valid(op,a,sequenceVerificationEnabled=false){
  const refValid=typeof a?.ref==='string'&&/^[A-Za-z0-9._:-]{1,128}$/.test(a.ref);
  const plain=(s,n)=>typeof s==='string'&&s.trim().length>0&&s.length<=n&&!/[\p{Cc}\p{Cf}\p{Cs}]/u.test(s);
  if(['status','start','observe','frame','stop'].includes(op))return object(a)&&!Object.keys(a).length;
  if(op==='open_app')return exact(a,'app_id')&&opaque(a.app_id);
  if(op==='open_url')return exact(a,'url')&&launchUrls.includes(a.url);
  if(op==='point')return exact(a,'ref')&&refValid;
+ if(op==='invoke_sequence')return validSequenceArgs(a,sequenceVerificationEnabled);
  if(op==='report')return exact(a,'kind,text')&&reportKinds.includes(a.kind)&&plain(a.text,512);
  if(op==='write_empty_editor')return exact(a,'ref,text')&&refValid&&validEditorText(a.text);
  if(op==='action')return refValid&&kinds.includes(a.kind)&&(a.kind==='set_text'?exact(a,'kind,ref,text')&&plain(a.text,1024):exact(a,'kind,ref'));
@@ -70,7 +72,7 @@ export function configFromEnv(env){
     !opaque(env.OPSDOCK_CODE_PEPPER)||!['ES256','RS256'].includes(env.OPSDOCK_JWT_ALG))throw Error('unconfigured');
  return {origin,issuer:env.SUPABASE_URL+'/auth/v1',mcp:origin+'/mcp',enroll:origin+'/enroll',
    mcpClient:env.OPSDOCK_MCP_CLIENT,nativeClient:env.OPSDOCK_ENROLL_CLIENT,alg:env.OPSDOCK_JWT_ALG,
-   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true',visualEnabled:env.OPSDOCK_VISUAL_COORDINATE_ENABLED==='true',multilineEnabled:env.OPSDOCK_MULTILINE_EDITOR_ENABLED==='true',appLaunchEnabled:env.OPSDOCK_APP_LAUNCH_ENABLED==='true'};
+   pepper:env.OPSDOCK_CODE_PEPPER,enabled:env.OPSDOCK_WEB_ENABLED==='true',launchEnabled:env.OPSDOCK_LAUNCH_ONLY_ENABLED==='true',visualEnabled:env.OPSDOCK_VISUAL_COORDINATE_ENABLED==='true',multilineEnabled:env.OPSDOCK_MULTILINE_EDITOR_ENABLED==='true',appLaunchEnabled:env.OPSDOCK_APP_LAUNCH_ENABLED==='true',invokeSequenceEnabled:env.OPSDOCK_INVOKE_SEQUENCE_ENABLED==='true',sequenceVerificationEnabled:env.OPSDOCK_INVOKE_SEQUENCE_VERIFY_ENABLED==='true'};
 }
 const signatures={
  session_active:'uuid,uuid,uuid,text',current_lease:'uuid,uuid,uuid',
@@ -96,7 +98,7 @@ export function dbFromEnv(env,connect=postgres){
 }
 export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.issuer+'/.well-known/jwks.json'))){
  const baseTools=config.visualEnabled===true?tools.map(t=>t.name==='semantic_frame'?visualFrameTool:t):tools;
- const availableTools=[...baseTools,...(config.launchEnabled===true?[launchTool]:[]),...(config.visualEnabled===true?coordinateTools:[]),...(config.multilineEnabled===true?[multilineTool]:[]),...(config.appLaunchEnabled===true?[appTool]:[])];
+ const availableTools=[...baseTools,...(config.launchEnabled===true?[launchTool]:[]),...(config.visualEnabled===true?coordinateTools:[]),...(config.multilineEnabled===true?[multilineTool]:[]),...(config.appLaunchEnabled===true?[appTool]:[]),...(config.invokeSequenceEnabled===true?[config.sequenceVerificationEnabled===true?invokeSequenceWithVerificationTool:invokeSequenceTool]:[])];
  const instructions=config.visualEnabled===true?'For explicit PC actions, check status; ask for local preparation if idle. Start only armed scope. Window actions use fresh refs. Images and coordinates require separate local single-window grant; use integer pixels from a fresh frame, one use, then observe again. A dispatch is not verified. Launch requires distinct local exact URL grant when available. Never expand scope, use shell or retry uncertain actions. Stop on request/completion.':config.launchEnabled===true?'For explicit computer actions only, read semantic_status first. Idle requires local preparation. Start only an armed scope. For website launch use semantic_open_url only with a separate local launch-only grant for the exact URL; no browser access is granted. OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Stop on request or completion. Web frames disabled.':'For explicit computer actions only, read semantic_status first; idle/offline/unlinked: ask for local preparation. Start only the requested locally armed scope. Observe fresh refs before each action; use only advertised actions in scope. Never guess refs, launch apps, run shell commands, expand scope or retry uncertain dispatch. Report observed results only. Stop on request or task completion. Web frames disabled.';
  const modelInstructions=config.multilineEnabled===true?`For explicit PC requests check status; start only a locally armed scope. Refresh refs before each action. Write code only via semantic_write_empty_editor on an empty Document advertising it; no save or execute. ${config.visualEnabled===true?'Images and coordinates require local grant and fresh one-use frame.':'Web frames disabled.'} ${config.launchEnabled===true?'Launch only approved URL.':'Launch disabled.'} A dispatch is not verified. Do not widen scope, use shell or retry uncertain actions. Stop on request/completion.`:instructions;
  const finalInstructions=config.appLaunchEnabled===true?
@@ -206,10 +208,11 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const tool=body.params?.name?.slice(9),a=body.params?.arguments??{};
     if(!availableTools.some(x=>x.name===body.params?.name))return err(-32602,'invalid arguments');
     const kind=Object.hasOwn(coordinateKinds,tool??'')?coordinateKinds[tool]:null;
-    if(kind?!coordinateArgs(kind,a):!valid(tool,a))return err(-32602,'invalid arguments');
+    if(kind?!coordinateArgs(kind,a):!valid(tool,a,config.sequenceVerificationEnabled===true))return err(-32602,'invalid arguments');
+    if(tool==='invoke_sequence'&&a.verification==='frame'&&config.visualEnabled!==true)return content({ok:false,status:'frame_disabled',retry:false});
     if(tool==='frame'&&config.visualEnabled!==true)return content({ok:false,status:'frame_disabled'});
-    const op=kind?'coordinate':tool==='write_empty_editor'?'action':tool;
-    const request=kind?{op,kind,...a}:tool==='write_empty_editor'?{op,kind:'write_empty_editor',ref:a.ref,text:a.text}:{op,...a};
+    const op=kind?'coordinate':['write_empty_editor','invoke_sequence'].includes(tool)?'action':tool;
+    const request=kind?{op,kind,...a}:tool==='write_empty_editor'?{op,kind:'write_empty_editor',ref:a.ref,text:a.text}:tool==='invoke_sequence'?{op,kind:'invoke_sequence',refs:a.refs}:{op,...a};
     if(Buffer.byteLength(JSON.stringify(request),'utf8')>16384)return err(-32602,'invalid arguments');
     const lease=await db('current_lease',who);
     if(!lease)return content({ok:op==='status'||op==='stop',status:'idle'});
@@ -220,6 +223,44 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
     const submitted=await db('submit',[...who,lease,id,request]);
     if(submitted!=='queued')return content({ok:false,status:submitted,retry:false});
     const deadline=Date.now()+28500;
+    // Follow-up is a separate existing read-only job under the SAME lease and time budget.
+    // No action/coordinate dispatch or plaintext image goes through this helper.
+    async function verifySequence(receipt,verification){
+      const unavailable=reason=>content({...receipt,verification:{kind:verification,available:false,status:reason}});
+      if(!receipt.ok)return unavailable('sequence_not_fully_dispatched');
+      if(!['observe','frame'].includes(verification))return content(receipt);
+      if(Date.now()+3000>=deadline)return unavailable('verification_deadline');
+      const current=await identity(token,'mcp');
+      if(current.join()!==who.join())return unauth();
+      if(await db('current_lease',who)!==lease)return unavailable('access_revoked');
+      const verifyId=hex(),request={op:verification};
+      let verifyKey=null;
+      try{
+        if(verification==='frame'){const generated=generateFrameKey();verifyKey=generated.privateKey;request.frame_key=generated.frame_key;}
+        if(Date.now()+3000>=deadline)return unavailable('verification_deadline');
+        const queued=await db('submit',[...who,lease,verifyId,request]);
+        if(queued!=='queued')return unavailable('verification_not_queued');
+        while(Date.now()<deadline){
+          await sleep(500);
+          const checked=await identity(token,'mcp');
+          if(checked.join()!==who.join())return unauth();
+          const result=await db('result',[...who,lease,verifyId]);
+          if(result?.state==='done'){
+            if(verification==='observe'){
+              if(result.response?.ok!==true||result.response.status!=='observed'||!Array.isArray(result.response.controls))return unavailable('verification_unavailable');
+              return content({...receipt,verification:{kind:verification,available:true,status:'observed',observation:result.response}});
+            }
+            const frame=decryptFrameResult(result.response,verifyKey,lease,verifyId);verifyKey=null;
+            if(frame.isError)return unavailable('verification_frame_rejected');
+            if(!await db('confirm_frame_delivery',[...who,lease,verifyId,frame.structuredContent.frame_id]))return unavailable('access_revoked');
+            const data={...receipt,verification:{kind:verification,available:true,status:'frame',frame:frame.structuredContent}};
+            return rpc({isError:false,structuredContent:data,content:[{type:'text',text:JSON.stringify(data)},...frame.content.filter(c=>c.type==='image')]});
+          }
+          if(result?.state!=='pending')return unavailable('verification_unavailable');
+        }
+        return unavailable('verification_deadline');
+      }finally{verifyKey=null;}
+    }
     try{while(Date.now()<deadline){
       await sleep(500);
       // Reverify token/issuer and the same signed identity before delivery.
@@ -236,7 +277,8 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
           }
           return rpc(result);
         }
-        return content(tool==='write_empty_editor'?multilineReceipt(value.response):value.response);
+        if(tool==='invoke_sequence'&&config.sequenceVerificationEnabled===true&&['observe','frame'].includes(a.verification))return await verifySequence(sequenceReceipt(value.response,a.refs.length),a.verification);
+        return content(tool==='write_empty_editor'?multilineReceipt(value.response):tool==='invoke_sequence'?sequenceReceipt(value.response,a.refs.length):value.response);
       }
       if(value?.state!=='pending')return content({ok:false,status:value?.error??'revoked',retry:false});
     }return content({ok:false,status:'outcome_unknown',retry:false});}finally{privateKey=null;}

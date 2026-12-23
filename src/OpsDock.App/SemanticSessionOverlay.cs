@@ -8,29 +8,25 @@ using W = System.Windows.Controls;
 
 namespace OpsDock.App;
 
-// Independent topmost status / control surface. Never captures ChatGPT's proprietary
-// voice stream. Local voice uses its explicitly enabled microphone; ChatGPT mode
-// reads the Windows default communications input endpoint peak only during active visible ChatGPT control, unless opted out.
+// Independent topmost status / control surface. Never accesses ChatGPT audio or microphone.
+// Only local voice uses its explicitly enabled microphone and measured level.
 // Reports are supplied by real session events.
 internal sealed class SemanticSessionOverlay : Window
 {
     private static System.Windows.Point? lastPosition;
-    private readonly W.TextBlock title, scope, status, report, transcript, capability, peakStatus;
+    private readonly W.TextBlock title, scope, status, report, transcript, capability;
     private readonly W.StackPanel meter;
     private readonly ScaleTransform[] levelBars=new ScaleTransform[7];
     private readonly double[] peakHistory=new double[4];
-    private readonly IconToggle microphone, spoken, frames, peakToggle;
+    private readonly IconToggle microphone, spoken, frames;
     private readonly W.StackPanel details;
     private readonly W.ScrollViewer detailsScroll;
-    private readonly W.Button expand, chatMic; private readonly W.Border modeMark, statusDot;
+    private readonly W.Button expand; private readonly W.Border modeMark, statusDot;
     private readonly System.Windows.Shapes.Path modeGlyph;
     private bool expanded, unread;
     private readonly W.Border glass, edge, sheen;
     private int transition;
-    private CaptureEndpointPeakMonitor? peakMonitor;
-    private bool peakRequested,peakAvailable,chatModeActive,peakOptOut;
     private readonly W.Grid meterSlot;
-    private readonly W.TextBlock meterUnavailable;
     private bool levelMotion;
     private readonly W.Button stop, change, copy, talk, panel;
     private bool syncing;
@@ -59,8 +55,7 @@ internal sealed class SemanticSessionOverlay : Window
         stop.SetResourceReference(W.Control.BorderBrushProperty,"DangerBrush");
         stop.Width=36;stop.Height=36;
         microphone=Toggle("🎙","OverlayMic",onMic);
-        chatMic=IconButton("🎙","OverlayChatMicHelp",T("Микрофон ChatGPT · управление в самом чате","ChatGPT microphone · controlled in chat"),()=>SetExpanded(true));
-        foreach(var control in new W.Control[]{expand,stop,microphone,chatMic})
+        foreach(var control in new W.Control[]{expand,stop,microphone})
         {
             W.DockPanel.SetDock(control,W.Dock.Right);caption.Children.Add(control);
         }
@@ -112,16 +107,13 @@ internal sealed class SemanticSessionOverlay : Window
             levelBars[i]=new ScaleTransform(1,.12);
             bar.RenderTransform=levelBars[i];meter.Children.Add(bar);
         }
-        meterUnavailable=new W.TextBlock{Text="—",FontSize=12,HorizontalAlignment=System.Windows.HorizontalAlignment.Center,
-            VerticalAlignment=System.Windows.VerticalAlignment.Center,Visibility=Visibility.Collapsed};
-        meterUnavailable.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
+
         meterSlot=new W.Grid {Width=45,Height=36,Margin=new(0,2,3,2),VerticalAlignment=System.Windows.VerticalAlignment.Center,
             Visibility=Visibility.Collapsed,ToolTip=T("Громкость микрофона; не запись и не распознавание речи.","Input loudness only; no recording or speech recognition.")};
         AutomationProperties.SetAutomationId(meterSlot,"OverlayInlineVoice");
-        meterSlot.Children.Add(meter);meterSlot.Children.Add(meterUnavailable);
+        meterSlot.Children.Add(meter);
         W.DockPanel.SetDock(meterSlot,W.Dock.Right);
         caption.Children.Insert(caption.Children.Count-1,meterSlot);
-        peakStatus=TextBlock(11,"SecondaryTextBrush");peakStatus.Visibility=Visibility.Collapsed;details.Children.Add(peakStatus);
         report=TextBlock(12,"PrimaryTextBrush");report.Margin=new(0,4,0,4);
         report.Text=T("Пока нет сообщений.","No messages yet.");
         var messageBody=new W.StackPanel();
@@ -136,12 +128,8 @@ internal sealed class SemanticSessionOverlay : Window
         talk.HorizontalAlignment=System.Windows.HorizontalAlignment.Stretch;
         details.Children.Add(talk);
         var toggles=new W.WrapPanel {Margin=new(0,5,0,0)};
-        peakToggle=Toggle("▂▅▇","OverlayChatPeak",SetPeakEnabled);
-        peakToggle.ToolTip=T("Показывать громкость микрофона по умолчанию для звонков Windows. Может отличаться от микрофона ChatGPT. Без записи.","Show the Windows default communications input loudness. It may differ from the input selected in ChatGPT. No recording.");
-        AutomationProperties.SetName(peakToggle,T("Показ громкости микрофона","Show microphone level"));
         spoken=Toggle("♪","OverlaySpeech",onSpoken);
         frames=Toggle("▣","OverlayFrames",onFrames);
-        toggles.Children.Add(LabeledIcon(peakToggle,T("Громкость","Level")));
         toggles.Children.Add(LabeledIcon(spoken,T("Озвучка","Speech")));
         toggles.Children.Add(LabeledIcon(frames,T("Экран","Screen")));
         details.Children.Add(toggles);
@@ -149,7 +137,7 @@ internal sealed class SemanticSessionOverlay : Window
         change=Button(T("Изменить выбор","Change selection"),"OverlayScope",onChange);
         change.ToolTip=T("Остановить управление и выбрать другие окна или монитор.","Stop control and select other windows or monitor.");
         copy=IconButton("⧉","OverlayMcpCopy",T("Скопировать команду подключения","Copy connection command"),onCopy);
-        panel=Button(T("Настройки","Settings"),"OverlayPanel",onPanel);panel.ToolTip=T("Открыть главное окно выбора и управления.","Open the main control selection panel.");
+        panel=Button(T("Настройки","Settings"),"OverlayPanel",onPanel);panel.ToolTip=T("Открыть настройки OpsDock.","Open OpsDock settings.");
         actions.Children.Add(change);actions.Children.Add(panel);actions.Children.Add(copy);details.Children.Add(actions);
         detailsScroll=new W.ScrollViewer{Content=details,VerticalScrollBarVisibility=W.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=W.ScrollBarVisibility.Disabled,MaxHeight=Math.Max(105,MaxHeight-65),
@@ -164,11 +152,11 @@ internal sealed class SemanticSessionOverlay : Window
         AutomationProperties.SetAutomationId(card,"OpsDockSessionOverlay");
         Content=card;
         RefreshGlass();
-        Loaded+=(_,_)=>{Place();EnsurePeak();};
+        Loaded+=(_,_)=>Place();
         SystemParameters.StaticPropertyChanged+=SystemAppearanceChanged;
         LocationChanged+=(_,_)=>{if(IsLoaded&&double.IsFinite(Left)&&double.IsFinite(Top))lastPosition=new(Left,Top);};
-        IsVisibleChanged+=(_,_)=>{if(!IsVisible){StopPeak();EndTransition();SetLevel(0);}else EnsurePeak();};
-        Closing+=(_,_)=>{SystemParameters.StaticPropertyChanged-=SystemAppearanceChanged; EndTransition(); StopPeak();if(!closingByOwner){userClosing=true;onStop();}};
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible){EndTransition();SetLevel(0);}};
+        Closing+=(_,_)=>{SystemParameters.StaticPropertyChanged-=SystemAppearanceChanged; EndTransition();if(!closingByOwner){userClosing=true;onStop();}};
     }
 
     private static W.TextBlock TextBlock(int size,string brush)
@@ -261,7 +249,6 @@ internal sealed class SemanticSessionOverlay : Window
             "●" or "dot"=>"M12,7 A5,5 0 1 1 11.99,7 Z",
             "■"=>"M6,6 H18 V18 H6 Z",
             "🎙" or "mic"=>"M9,5 A3,3 0 0 1 15,5 V12 A3,3 0 0 1 9,12 Z M6,11 V12 A6,6 0 0 0 18,12 V11 M12,18 V21 M9,21 H15",
-            "chatmic"=>"M9,5 A3,3 0 0 1 15,5 V12 A3,3 0 0 1 9,12 Z M6,11 V12 A6,6 0 0 0 18,12 V11 M12,18 V21 M9,21 H15",
             "muted"=>"M9,5 A3,3 0 0 1 15,5 V12 M6,11 V12 A6,6 0 0 0 16,16 M12,18 V21 M9,21 H15 M4,4 L20,20",
             "▂▅▇"=>"M4,10 V14 M8,6 V18 M12,3 V21 M16,7 V17 M20,11 V13",
             "♪"=>"M3,10 H7 L12,6 V18 L7,14 H3 Z M16,9 Q19,12 16,15 M19,6 Q24,12 19,18",
@@ -386,7 +373,7 @@ internal sealed class SemanticSessionOverlay : Window
                 if(height<=0 || height>500 || compact&&height>90 || !compact&&height<100)
                     throw new InvalidOperationException($"Unexpected session overlay dimensions: {height}");
                 card.Arrange(new Rect(0,0,overlay.Width,height));card.UpdateLayout();
-                foreach(var button in new[]{overlay.expand,overlay.stop,overlay.microphone,overlay.chatMic})
+                foreach(var button in new[]{overlay.expand,overlay.stop,overlay.microphone})
                 {
                     if(button.Visibility!=Visibility.Visible)continue;
                     if(button.Content is not System.Windows.Shapes.Path glyph||button.ActualWidth<30||button.ActualHeight<30)
@@ -404,28 +391,20 @@ internal sealed class SemanticSessionOverlay : Window
                 encoder.Save(output);
             }
             Capture("overlay-compact.png",true);
-            if(overlay.chatMic.Visibility!=Visibility.Visible||overlay.microphone.Visibility!=Visibility.Collapsed)
-                throw new InvalidOperationException("ChatGPT microphone must be explanatory only.");
-            overlay.chatMic.RaiseEvent(new RoutedEventArgs(W.Button.ClickEvent));
-            if(!overlay.expanded||localMute!=0||screenToggles!=0)
-                throw new InvalidOperationException("ChatGPT microphone help altered a permission.");
-            overlay.SetExpanded(false);
+            if(overlay.microphone.Visibility!=Visibility.Collapsed||overlay.meterSlot.Visibility!=Visibility.Collapsed||
+                overlay.meter.Visibility!=Visibility.Collapsed||overlay.talk.Visibility!=Visibility.Collapsed||
+                overlay.transcript.Visibility!=Visibility.Collapsed||overlay.frames.Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("ChatGPT must have no microphone controls, waveform, or transcript.");
+            overlay.SetExpanded(true);Capture("overlay-chat-no-mic-details.png",false);overlay.SetExpanded(false);
             if(overlay.details.Visibility!=Visibility.Collapsed||overlay.expanded||overlay.Width>360)
                 throw new InvalidOperationException("Overlay did not start as a compact strip.");
-            overlay.Update(false,true,"QA","QA",false,false,false,false,false,false);
-            if(overlay.peakRequested||overlay.meterSlot.Visibility!=Visibility.Visible||
-                overlay.meterUnavailable.Visibility!=Visibility.Visible)
-                throw new InvalidOperationException("Hidden overlay must not open microphone meter; default state missing.");
-            overlay.SetPeakEnabled(false);
-            if(!overlay.peakOptOut||overlay.meterSlot.Visibility!=Visibility.Collapsed)
-                throw new InvalidOperationException("Inline meter opt-out did not hide the visualization.");
             overlay.Update(true,true,"QA","QA",true,true,false,false,false,true);
             overlay.SetLevel(.75);
             if(overlay.meter.Visibility!=Visibility.Visible||overlay.levelBars[3].ScaleY<.7)
                 throw new InvalidOperationException("Inline local voice meter does not reflect actual supplied level.");
             Capture("overlay-voice-inline-local.png",true);
-            if(overlay.chatMic.Visibility!=Visibility.Collapsed||overlay.microphone.Visibility!=Visibility.Visible||overlay.frames.Visibility!=Visibility.Collapsed)
-                throw new InvalidOperationException("Local overlay must not expose ChatGPT mic or screen sharing.");
+            if(overlay.microphone.Visibility!=Visibility.Visible||overlay.talk.Visibility!=Visibility.Visible||overlay.frames.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("Local overlay must retain microphone and speech controls without screen sharing.");
             overlay.SetLevel(.25);
             if(Math.Abs(overlay.levelBars[3].ScaleY-(.12+.88*.25))>.001||
                 Math.Abs(overlay.levelBars[2].ScaleY-(.12+.88*.75))>.001)
@@ -436,8 +415,11 @@ internal sealed class SemanticSessionOverlay : Window
             overlay.SetLevel(0);
             if(overlay.levelBars.Any(x=>x.ScaleY!=.12))
                 throw new InvalidOperationException("Inline meter did not clear to zero.");
-            overlay.SetPeakEnabled(true);
             overlay.Update(false,true,"Блокнот","Работаю",false,false,true,true,false,false);
+            if(overlay.meterSlot.Visibility!=Visibility.Collapsed||overlay.meter.Visibility!=Visibility.Collapsed||
+                overlay.microphone.Visibility!=Visibility.Collapsed||overlay.talk.Visibility!=Visibility.Collapsed||
+                overlay.transcript.Visibility!=Visibility.Collapsed||overlay.levelBars.Any(x=>x.ScaleY!=.12))
+                throw new InvalidOperationException("Switching from local voice to ChatGPT must collapse all microphone controls and clear local waveform.");
             overlay.SetReport("message","Synthetic report");
             if(overlay.expanded||!overlay.unread||overlay.details.Visibility!=Visibility.Collapsed)
                 throw new InvalidOperationException("Normal report should not expand the overlay.");
@@ -510,18 +492,13 @@ internal sealed class SemanticSessionOverlay : Window
             modeGlyph.Data=Geometry.Parse(localVoice?"M9,5 A3,3 0 0 1 15,5 V12 A3,3 0 0 1 9,12 Z M6,11 V12 A6,6 0 0 0 18,12 V11 M12,18 V21 M9,21 H15":"M5,5 H19 V15 H12 L7,19 V15 H5 Z M9,9 H15 M9,12 H13");
             modeGlyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,localVoice?"SuccessBrush":"AccentBrush");
             statusDot.SetResourceReference(W.Border.BackgroundProperty,active?"SuccessBrush":"SecondaryTextBrush");
-            SetIcon(chatMic,"chatmic");
             scope.Text=scopeLabel;scope.ToolTip=scopeLabel;
             status.Text=recording?T("Слушаю…","Listening…"):active?T("В работе","Active"):T("Ожидаю","Waiting");
             status.ToolTip=stateText;
             capability.Text=localVoice?T("Голос обрабатывается на ПК. Экран не передаётся.","Voice stays on this PC. No screen sharing."):
-                T("Микрофон переключается в ChatGPT. Показ экрана — здесь.","Mute in ChatGPT. Screen sharing here.");
+                T("Показ экрана — здесь.","Screen sharing here.");
             levelMotion=ConsumerAppearance.Read().LiveBackground;
-            chatModeActive=!localVoice&&active;
-            if(!chatModeActive&&peakRequested)StopPeak();
             microphone.Visibility=localVoice?Visibility.Visible:Visibility.Collapsed;
-            chatMic.Visibility=localVoice?Visibility.Collapsed:Visibility.Visible;
-            peakToggle.Visibility=localVoice?Visibility.Collapsed:Visibility.Visible;peakToggle.IsEnabled=chatModeActive;peakToggle.IsChecked=!peakOptOut;
             microphone.IsEnabled=localVoice&&active&&micAvailable;
             microphone.IsChecked=localVoice&&micEnabled;
             talk.Visibility=localVoice?Visibility.Visible:Visibility.Collapsed;talk.IsEnabled=localVoice&&active&&micEnabled&&micAvailable;
@@ -537,65 +514,15 @@ internal sealed class SemanticSessionOverlay : Window
             frames.ToolTip=frameEnabled?T("Прекратить показ экрана","Stop screen sharing"):T("Показать экран ИИ","Share screen with AI");
             AutomationProperties.SetName(frames,(string)frames.ToolTip);
             copy.Visibility=localVoice||!FirstRunSetupPolicy.ShowLocalMcpControls(ConsumerBuild.Enabled)?Visibility.Collapsed:Visibility.Visible;
-            EnsurePeak();
-            meterSlot.Visibility=(localVoice&&active&&micEnabled)||(chatModeActive&&!peakOptOut)?Visibility.Visible:Visibility.Collapsed;
-            meter.Visibility=(localVoice&&active&&micEnabled)||(chatModeActive&&peakRequested&&peakAvailable)?Visibility.Visible:Visibility.Collapsed;
-            meterUnavailable.Visibility=chatModeActive&&!peakOptOut&&!peakAvailable?Visibility.Visible:Visibility.Collapsed;
-            meterSlot.ToolTip=localVoice?T("Громкость локального микрофона во время записи.","Local microphone level during active speech capture."):
-                T("Громкость микрофона Windows для звонков; может отличаться от выбранного в ChatGPT. Без записи.","Windows default communications microphone level; may differ from ChatGPT. No recording.");
-            peakStatus.Visibility=chatModeActive&&peakRequested?Visibility.Visible:Visibility.Collapsed;
+            meterSlot.Visibility=localVoice&&active&&micEnabled?Visibility.Visible:Visibility.Collapsed;
+            meter.Visibility=localVoice&&active&&micEnabled?Visibility.Visible:Visibility.Collapsed;
+            meterSlot.ToolTip=T("Громкость локального микрофона во время записи.","Local microphone level during active speech capture.");
             transcript.Visibility=localVoice&&micEnabled?Visibility.Visible:Visibility.Collapsed;
             if(!localVoice||!micEnabled)transcript.Text="";
-            if(!(localVoice&&micEnabled&&recording)&&!(chatModeActive&&peakRequested&&peakAvailable))SetLevel(0);
+            if(!(localVoice&&micEnabled&&recording))SetLevel(0);
         }
         finally {syncing=false;}
     }
-    private void SetPeakEnabled(bool enabled)
-    {
-        peakOptOut=!enabled;
-        if(!enabled){StopPeak();meterSlot.Visibility=Visibility.Collapsed;return;}
-        if(chatModeActive){meterSlot.Visibility=Visibility.Visible;meterUnavailable.Visibility=Visibility.Visible;}
-        EnsurePeak();
-    }
-    private void EnsurePeak()
-    {
-        if(peakOptOut||!chatModeActive||!IsVisible||!IsLoaded||peakRequested)return;
-#if OPSDOCK_CONSUMER_VALIDATION
-        // Synthetic fixture runs never interrogate the actual audio endpoint.
-        if(Environment.GetEnvironmentVariable("OPSDOCK_QA_FIXTURE_EXE") is {Length:>0})return;
-#endif
-        meterSlot.Visibility=Visibility.Visible;
-        meterUnavailable.Visibility=Visibility.Visible;
-        peakRequested=true;peakAvailable=false;
-        peakStatus.Text=T("Проверяю микрофон…","Checking microphone…");
-        peakStatus.Visibility=Visibility.Visible;
-        CaptureEndpointPeakMonitor? started=null;
-        started=new CaptureEndpointPeakMonitor(value=>_ = Dispatcher.InvokeAsync(()=>
-        {
-            if(!ReferenceEquals(peakMonitor,started)||!peakRequested||!chatModeActive||!IsVisible)return;
-            peakAvailable=value.HasValue;
-            meter.Visibility=peakAvailable?Visibility.Visible:Visibility.Collapsed;
-            meterUnavailable.Visibility=peakAvailable?Visibility.Collapsed:Visibility.Visible;
-            SetLevel(value??0);
-            peakStatus.Text=value is double reading?
-                T("Громкость: ","Input level: ")+Math.Round(reading*100)+"%":
-                T("Громкость недоступна. Записи нет.","Input level unavailable. No recording.");
-        }));
-        peakMonitor=started;
-        started.Start();
-    }
-    private void StopPeak()
-    {
-        var old=peakMonitor;peakMonitor=null;
-        peakRequested=false;peakAvailable=false;
-        old?.Dispose();
-        bool before=syncing;syncing=true;
-        try{peakToggle.IsChecked=!peakOptOut;}
-        finally{syncing=before;}
-        peakStatus.Visibility=Visibility.Collapsed;
-        meter.Visibility=Visibility.Collapsed;meterUnavailable.Visibility=Visibility.Collapsed;meterSlot.Visibility=Visibility.Collapsed;SetLevel(0);
-    }
-
     internal void SetLevel(double value)
     {
         // Center is the newest measured peak, outer pairs are the previous

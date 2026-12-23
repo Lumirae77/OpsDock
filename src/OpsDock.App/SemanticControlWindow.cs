@@ -199,7 +199,15 @@ internal sealed class SemanticControlWindow : Window
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
     private string Mode => BrowserQaEnabled&&Equals(scopeMode.SelectedItem,BrowserQaLabel)?"browser-qa":scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => ActiveWebOrigin is null ? "app-launch" : "visual", 6 => "coordinate", 7 => "app-launch", _ => "window" };
-    private bool closed;
+    private bool closed, permanentClose;
+    private bool CanDismissManagement => !permanentClose && !closed && share is not null && overlay is { IsVisible:true };
+    internal void ClosePermanently()
+    {
+        if(closed)return;
+        permanentClose=true;
+        Revoke(T("Доступ закрыт.","Access closed."));
+        Close();
+    }
     private bool scanningWindows;
     private static int nativeOperation;
     private static bool NativeBusy => Volatile.Read(ref nativeOperation) != 0;
@@ -446,6 +454,12 @@ internal sealed class SemanticControlWindow : Window
         var background=new W.Grid {ClipToBounds=true};
         background.Children.Add(surface);
         Content=background;
+        Closing += (_, e) =>
+        {
+            if(!CanDismissManagement)return;
+            e.Cancel=true;
+            Dispatcher.BeginInvoke(new Action(Hide));
+        };
         ConsumerDialogs.ApplySurface(this,background,surface,reflection);
 
         assistantMode.SelectionChanged+=(_,_)=>{if(SessionExists)Revoke(T("Режим изменён.","Mode changed."));ApplyMode();UpdateButtons();};
@@ -460,8 +474,8 @@ internal sealed class SemanticControlWindow : Window
             UpdateButtons();
         };
         kinds.SelectionChanged += (_, _) => { value.AcceptsReturn = kinds.SelectedItem is MultilineTextPolicy.Kind; value.MaxLength = value.AcceptsReturn ? MultilineTextPolicy.MaxUtf16 : 1024; value.Visibility = kinds.SelectedItem is "set_text" or MultilineTextPolicy.Kind ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
-        IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && !CanDismissManagement) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists && !CanDismissManagement) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
         Closed += (_, _) =>
         {
             closed = true; timer.Stop();linkStop?.Cancel();
@@ -472,7 +486,10 @@ internal sealed class SemanticControlWindow : Window
         timer.Tick += (_, _) =>
         {
             if (share is { } s && (!s.Scope.IsCurrent() || s.Stop.IsCancellationRequested))
+            {
+                SemanticActionQaTrace.Record("watchdog_scope_revoked");
                 Revoke(T("Целевое окно недоступно. Доступ отозван.", "Target unavailable. Access revoked."));
+            }
             else if(launchShare is { } launch&&!launch.Current)
                 Revoke(T("Разрешение открытия сайта истекло.","Website launch permission expired."));
             else if(appShare is {Ready:true} app&&!app.Current)
@@ -1777,7 +1794,7 @@ internal sealed class SemanticControlWindow : Window
         overlay=new SemanticSessionOverlay(
             ()=>Revoke(T("Доступ отозван.","Access revoked.")),
             ()=>Revoke(T("Выбери другие окна или монитор.","Choose other windows or a monitor.")),
-            CopyConfiguration,()=>{if(!closed){Show();Activate();}},enabled=>SetMicrophone(s,enabled),enabled=>SetSpeech(s,enabled),
+            CopyConfiguration,()=>{if(!closed&&Owner is ShellWindow shell&&overlay is {IsVisible:true} current) shell.OpenConsumerSettingsFromOverlay(current);},enabled=>SetMicrophone(s,enabled),enabled=>SetSpeech(s,enabled),
             enabled=>SetFrameEnabled(s,enabled),()=>ToggleRecording(s));
         UpdateOverlay();
         overlay.Show();
@@ -2051,6 +2068,12 @@ internal sealed class SemanticControlWindow : Window
         }
         if(req.Op=="coordinate")return await CoordinateAsync(s,req,token);
         if (req.Op == "observe") return await ObserveAsync(s, token);
+        if(req.Op=="invoke_sequence")
+        {
+            if(!remote||s.LocalVoice||s.Scope.Mode!="window"||req.SequenceRefs is null)
+                return SequenceReply(new("rejected",req.SequenceRefs?.Count??0,0,"unsupported"));
+            return await InvokeSequenceAsync(s,req.SequenceRefs,token);
+        }
         if(req.Op=="frame")
         {
             Interlocked.Exchange(ref s.CoordinateWitness,null);
@@ -2224,30 +2247,94 @@ internal sealed class SemanticControlWindow : Window
         await ActAsync(s, req, CancellationToken.None);
     }
 
+    private static object SequenceReply(SemanticWindowBackend.SequenceResult result) => new
+    {
+        ok=result.Status=="dispatched_unverified",
+        status=result.Status,requested=result.Requested,dispatched=result.Dispatched,
+        last_status=result.LastStatus,mustObserveAgain=true,retry=false
+    };
+
+    private async Task<object> InvokeSequenceAsync(Share s,IReadOnlyList<string> refs,CancellationToken token)
+    {
+        if(!ReferenceEquals(share,s)||!s.Active||s.Stop.IsCancellationRequested||token.IsCancellationRequested||NativeBusy)
+            return SequenceReply(new("rejected",refs.Count,0,"access_revoked"));
+        if(refs.Count is <1 or >SemanticRequest.MaximumSequenceSteps||s.ObservedAt==0||Stopwatch.GetElapsedTime(s.ObservedAt)>TimeSpan.FromSeconds(30)||
+            refs.Any(r=>!s.Controls.Any(c=>c.Ref==r&&c.Role=="Button"&&c.Actions.Contains("invoke",StringComparer.Ordinal))))
+        {
+            s.Controls=[];s.ObservedAt=0;controls.ItemsSource=null;
+            return SequenceReply(new("rejected",refs.Count,0,"unknown_or_expired_control"));
+        }
+        s.Busy=true;
+        status.Text=T("Выполняю последовательность: ","Performing sequence: ")+refs.Count;
+        ShowMarker(s.Controls.First(c=>c.Ref==refs[0]));
+        s.Controls=[];s.ObservedAt=0;controls.ItemsSource=null;value.Clear();UpdateButtons();
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var ct=limit.Token;
+            var result=await RunNative(()=>s.Scope.InvokeSequence(refs,ct,
+                ()=>!ct.IsCancellationRequested&&!s.Stop.IsCancellationRequested)).WaitAsync(ct);
+            if(!ReferenceEquals(share,s)||limit.IsCancellationRequested)
+                return SequenceReply(new("outcome_unknown",refs.Count,result.Dispatched,"access_revoked"));
+            if(!s.Scope.IsCurrent())
+            {
+                Revoke(T("Целевое окно изменилось.","Target changed."));
+                return SequenceReply(new("outcome_unknown",refs.Count,result.Dispatched,"target_changed_after_dispatch"));
+            }
+            status.Text=T("Последовательность: ","Sequence: ")+result.Dispatched+"/"+result.Requested+
+                T(". Проверь результат свежим наблюдением.",". Verify with fresh observation.");
+            return SequenceReply(result);
+        }
+        catch(OperationCanceledException)
+        {
+            RevokeIf(s,T("Последовательность прервана. Не повторяй автоматически.","Sequence interrupted. Do not retry automatically."));
+            return SequenceReply(new("outcome_unknown",refs.Count,0,"local_timeout"));
+        }
+        catch(Exception)
+        {
+            RevokeIf(s,T("Последовательность прервана. Не повторяй автоматически.","Sequence interrupted. Do not retry automatically."));
+            return SequenceReply(new("outcome_unknown",refs.Count,0,"operation_failed"));
+        }
+        finally{s.Busy=false;if(!closed)UpdateButtons();}
+    }
+
+    // Agent jobs have a separate 27-second bounded lifetime; leave room for
+    // delivering the receipt even on a slower text provider. Stop still cancels.
+    internal static TimeSpan ActionBudget(string? kind) =>
+        TimeSpan.FromSeconds(kind is "set_text" or MultilineTextPolicy.Kind ? 12 : 5);
+
     private async Task<object> ActAsync(Share s, SemanticRequest req, CancellationToken token)
     {
         if (!ReferenceEquals(share,s) || !s.Active || s.Stop.IsCancellationRequested || token.IsCancellationRequested || NativeBusy) return SemanticPipeEndpoint.Error("access_revoked");
         s.Busy = true; status.Text=T("Выполняю действие: ","Performing action: ")+req.Kind; UpdateButtons();
+        SemanticActionQaTrace.Record("local_action_start");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token, token);
-        limit.CancelAfter(TimeSpan.FromSeconds(5));
+        limit.CancelAfter(ActionBudget(req.Kind));
         try
         {
             CancellationToken ct = limit.Token;
             var outcome = await RunNative(() => s.Scope.Act(req.Ref!, req.Kind!, req.Text, ct,
                 () => !ct.IsCancellationRequested && !s.Stop.IsCancellationRequested)).WaitAsync(ct);
-            if (!ReferenceEquals(share,s) || limit.IsCancellationRequested) return SemanticPipeEndpoint.Error("outcome_unknown");
+            SemanticActionQaTrace.Record("local_action_result:" + outcome);
+            if (!ReferenceEquals(share,s) || limit.IsCancellationRequested)
+            {
+                SemanticActionQaTrace.Record("local_action_cancelled");
+                return SemanticPipeEndpoint.Error("outcome_unknown");
+            }
             s.Controls = []; controls.ItemsSource = null; value.Clear();
             status.Text = T("Результат: ", "Result: ") + outcome + T(". Для следующего действия обнови элементы.", ". Refresh controls before the next action.");
             if (outcome is "target_changed" or "target_changed_after_dispatch" or "outcome_unknown" || !s.Scope.IsCurrent())
             {
                 if(outcome is "verified" or "dispatched_unverified" or "dispatched_focus_changed")
                     outcome = "target_changed_after_dispatch";
+                SemanticActionQaTrace.Record("local_action_revoking");
                 Revoke(T("Результат: ", "Result: ") + outcome + T(". Доступ отозван; не повторяй действие автоматически.", ". Access revoked; do not retry automatically."));
             }
             return new { ok = outcome is "verified" or "dispatched_unverified" or "dispatched_focus_changed", status = outcome, mustObserveAgain = true };
         }
-        catch (OperationCanceledException) { RevokeIf(s, T("Действие прервано; результат неизвестен. Не повторяй автоматически.", "Action interrupted; outcome unknown. Do not retry automatically.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
-        catch (Exception) { RevokeIf(s, T("Действие не завершилось; результат неизвестен.", "Action did not complete; outcome unknown.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
+        catch (OperationCanceledException) { SemanticActionQaTrace.Record("local_action_timeout"); RevokeIf(s, T("Действие прервано; результат неизвестен. Не повторяй автоматически.", "Action interrupted; outcome unknown. Do not retry automatically.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
+        catch (Exception) { SemanticActionQaTrace.Record("local_action_exception"); RevokeIf(s, T("Действие не завершилось; результат неизвестен.", "Action did not complete; outcome unknown.")); return SemanticPipeEndpoint.Error("outcome_unknown"); }
         finally { s.Busy = false; if (!closed) UpdateButtons(); }
     }
 
@@ -2406,7 +2493,7 @@ internal sealed class SemanticPointerMarker : Window
     private sealed class PointerArtwork : FrameworkElement
     {
         private static readonly Geometry Silhouette = Geometry.Parse(
-            "M 5,5 C 5.35,5 5.65,5.17 5.95,5.4 L 21.3,17.1 Q 22.4,18 21.8,19.1 Q 21.5,19.65 20.25,19.65 L 13.95,19.4 L 18.1,26.8 Q 18.55,27.7 17.65,28.25 L 16.65,28.8 Q 15.75,29.3 15.18,28.4 L 11.25,21.2 L 7.3,25.9 Q 6.35,26.95 5.5,26.2 Q 5,25.8 5,24.75 Z");
+            "M 5,5 C 5.35,5 5.65,5.17 5.95,5.4 L 21.3,17.1 Q 22.1,17.75 21.55,18.55 Q 21.25,18.95 20.35,18.95 L 13.35,19.35 Q 12.45,19.5 11.85,20.15 L 7.1,24.5 Q 6.3,25.2 5.55,24.5 Q 5,24.1 5,23.2 Z");
         private static readonly DependencyProperty LightThemeProperty=DependencyProperty.Register(
             "LightTheme",typeof(bool),typeof(PointerArtwork),
             new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
@@ -2435,13 +2522,13 @@ internal sealed class SemanticPointerMarker : Window
 
             // Neutral, restrained cursor independent of seasonal/accent colors.
             bool light=GetValue(LightThemeProperty) is true;
-            var fill=new LinearGradientBrush(light?System.Windows.Media.Color.FromArgb(238,255,255,255):System.Windows.Media.Color.FromArgb(230,81,85,91),light?System.Windows.Media.Color.FromArgb(210,233,238,244):System.Windows.Media.Color.FromArgb(218,40,44,50),new System.Windows.Point(.1,0),new System.Windows.Point(.9,1));
-            var edge=new SolidColorBrush(light?System.Windows.Media.Color.FromArgb(115,45,50,59):System.Windows.Media.Color.FromArgb(108,235,241,249));
+            var fill=new LinearGradientBrush(light?System.Windows.Media.Color.FromArgb(248,255,255,255):System.Windows.Media.Color.FromArgb(248,76,80,87),light?System.Windows.Media.Color.FromArgb(238,236,241,246):System.Windows.Media.Color.FromArgb(238,32,35,41),new System.Windows.Point(.1,0),new System.Windows.Point(.9,1));
+            var edge=new SolidColorBrush(light?System.Windows.Media.Color.FromArgb(240,26,30,36):System.Windows.Media.Color.FromArgb(240,245,248,255));
             var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(35,0,0,0));
             dc.PushTransform(new TranslateTransform(.45,.7));
             dc.DrawGeometry(shadow,Outline(shadow,1),Silhouette);
             dc.Pop();
-            dc.DrawGeometry(fill,Outline(edge,.65),Silhouette);
+            dc.DrawGeometry(fill,Outline(edge,1.0),Silhouette);
             dc.PushClip(Silhouette);
             dc.DrawGeometry(null,Outline(new SolidColorBrush(System.Windows.Media.Color.FromArgb(light?(byte)180:(byte)110,255,255,255)),.65),Geometry.Parse("M 6.3,7.3 Q 10,10 18.8,16.9"));
             dc.Pop();
@@ -2451,7 +2538,7 @@ internal sealed class SemanticPointerMarker : Window
         {
             if(Silhouette.Bounds.Left!=Tip||Silhouette.Bounds.Top!=Tip||
                 Silhouette.Bounds.Right>MarkerWidth-5||Silhouette.Bounds.Bottom>MarkerHeight-5||
-                Silhouette.Bounds.Width>18.5||Silhouette.Bounds.Height>25||
+                Silhouette.Bounds.Bottom>25.5||Silhouette.Bounds.Width>18.5||Silhouette.Bounds.Height>21||Silhouette.FillContains(new System.Windows.Point(16.5,27.5))||
                 !Silhouette.FillContains(new System.Windows.Point(10,13)))
                 throw new InvalidOperationException("Pointer geometry or physical anchor changed.");
         }
@@ -2502,6 +2589,7 @@ public partial class ShellWindow
         }
     }
 #endif
+    internal void CloseSemanticControlForExit()=>semanticPanel?.ClosePermanently();
     private void DisposeSemanticConnection()
     {
         if(semanticConnection is { } connection)
@@ -2514,8 +2602,8 @@ public partial class ShellWindow
         if(semanticPanel is { } existing)
         {
             // Switching modes is a local action: never carry its prior grant.
-            if(existing.LocalMode==localVoice){existing.Show();existing.Activate();return;}
-            existing.Close();
+            if(existing.LocalMode==localVoice){existing.Show();if(existing.WindowState==WindowState.Minimized)existing.WindowState=WindowState.Normal;existing.Activate();return;}
+            existing.ClosePermanently();
         }
         InitializeSemanticConnection();
         var panel=new SemanticControlWindow(this,semanticConnection,localVoice);

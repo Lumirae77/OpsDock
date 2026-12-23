@@ -58,6 +58,23 @@ static class Program
         Check(LocalVoiceParser.Parse("запусти powershell").Kind==LocalVoiceCommand.Unknown,"shell rejected");
         Check(LocalVoiceParser.Parse("введи").Kind==LocalVoiceCommand.Unknown,"empty dictation rejected");
         Check(LocalVoiceParser.Parse(new string('x',1025)).Kind==LocalVoiceCommand.Unknown,"length bound");
+        var devices=new[]{new LocalAudioDevice("mic-a","Mic",9),new LocalAudioDevice("mic-b","Mic",4)};
+        Check(LocalVoiceDevices.ResolveInput("mic-b",devices)==4,"selected microphone actual waveIn ID");
+        Check(LocalVoiceDevices.ResolveInput(null,devices)==uint.MaxValue,"default microphone mapper");
+        bool missing=false;try{LocalVoiceDevices.ResolveInput("missing",devices);}catch(InvalidOperationException){missing=true;}
+        Check(missing,"missing selected microphone fails closed");
+        var choices=LocalVoiceDevices.Choices(devices,"missing","Default","Unavailable");
+        Check(choices.Length==4&&choices[LocalVoiceDevices.SelectedIndex(choices,"missing")].Id=="missing","missing device visible and selection retained");
+        var fakeVoice=new FakeVoice();
+        Check(LocalVoiceDevices.SetOutput(fakeVoice,"output-b")&&fakeVoice.AudioOutput.Id=="output-b","selected SAPI output is assigned");
+        Check(!LocalVoiceDevices.SetOutput(fakeVoice,"missing")&&fakeVoice.AudioOutput.Id=="output-b","missing SAPI output rejects, no fallback");
+        var output=new float[16000];
+        var pcm=new LocalVoicePcm(48000,2);
+        var samples=Enumerable.Repeat((short)8192,96000).ToArray();
+        int produced=pcm.Append(samples,output,0,out double measured);
+        Check(produced==16000&&Math.Abs(output[123]-.25)<.001&&Math.Abs(measured-.75)<.001,"48k stereo becomes 16k and actual RMS");
+        pcm=new LocalVoicePcm(44100,1);
+        Check(pcm.Append(new short[44100],output,0,out measured)==16000&&measured==0,"44.1k mono silence remains zero");
         var rec=new Recognizer();var speaker=new Speaker();Capture? last=null;int created=0,commands=0;LocalVoiceIntent? routed=null;
         using var c=new LocalVoiceController(_=>{},_=>{},_=>{},(i,t)=>{t.ThrowIfCancellationRequested();routed=i;commands++;return Task.FromResult("отчёт");},rec,(_,_)=>{created++;return last=new();},speaker);
         c.Start();await Eventually(()=>c.IsModelReady);
@@ -79,3 +96,15 @@ static class Program
         Console.WriteLine($"{checks} local voice checks passed (fake capture/STT/speaker; no native microphone or SAPI).");
     }
 }
+
+public sealed class FakeVoice
+{
+    public FakeToken AudioOutput {get;set;}=new("default");
+    public FakeTokens GetAudioOutputs(string required,string optional)=>new();
+}
+public sealed class FakeTokens
+{
+    public int Count=>2;
+    public FakeToken Item(int i)=>new(i==0?"output-a":"output-b");
+}
+public sealed record FakeToken(string Id);

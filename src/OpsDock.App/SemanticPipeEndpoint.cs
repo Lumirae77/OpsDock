@@ -12,6 +12,8 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
     // Server-side stamp only; never accepted from JSON.
     internal long SessionEpoch { get; init; }
     internal BackgroundCoordinateRequest? Coordinate {get;init;}
+    internal IReadOnlyList<string>? SequenceRefs {get;init;}
+    internal const int MaximumSequenceSteps = 12;
     // Trusted context stamped by SemanticWebAgent only, never from a pipe or MCP caller.
     internal string? WebLease {get;init;}
     internal string? WebJob {get;init;}
@@ -56,6 +58,25 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
             if(doc.RootElement.TryGetProperty("op",out var coordinateOp)&&coordinateOp.ValueKind==JsonValueKind.String&&coordinateOp.GetString()=="coordinate")
                 return BackgroundCoordinateRequest.Parse(doc.RootElement) is { } coordinate?new SemanticRequest("coordinate"){Coordinate=coordinate}:null;
+            // Explicit action subtype, not arbitrary serialized commands. The
+            // existing relay action queue transports this shape without DB migration.
+            if(doc.RootElement.TryGetProperty("op",out var actionOp)&&actionOp.ValueKind==JsonValueKind.String&&
+                actionOp.GetString()=="action"&&doc.RootElement.TryGetProperty("kind",out var actionKind)&&
+                actionKind.ValueKind==JsonValueKind.String&&actionKind.GetString()=="invoke_sequence")
+            {
+                if(Encoding.UTF8.GetByteCount(json)>2048||doc.RootElement.EnumerateObject().Count()!=3||
+                    !doc.RootElement.TryGetProperty("refs",out var array)||array.ValueKind!=JsonValueKind.Array||
+                    array.GetArrayLength() is <1 or >MaximumSequenceSteps) return null;
+                var refs=new List<string>();
+                foreach(var item in array.EnumerateArray())
+                {
+                    if(item.ValueKind!=JsonValueKind.String||item.GetString() is not {Length:34} sequenceReference||
+                        !sequenceReference.StartsWith("c-",StringComparison.Ordinal)||
+                        !sequenceReference.Skip(2).All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9')) return null;
+                    refs.Add(sequenceReference);
+                }
+                return new("invoke_sequence"){SequenceRefs=refs.ToArray()};
+            }
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var item in doc.RootElement.EnumerateObject())
             {
@@ -240,7 +261,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
                             using var work = protectedResponse ?
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token, authorization) :
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" or "coordinate" => 27, "observe" or "frame" => 15, "open_url" => 12, "open_app" => 20, _ => 4 }));
+                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" or "coordinate" or "invoke_sequence" => 27, "observe" or "frame" => 15, "open_url" => 12, "open_app" => 20, _ => 4 }));
                             try { response = await handler(request, work.Token).WaitAsync(work.Token).ConfigureAwait(false); }
                             catch (OperationCanceledException) { response = Error("timed_out_or_revoked"); }
                             catch (Exception) { response = Error("operation_failed"); }

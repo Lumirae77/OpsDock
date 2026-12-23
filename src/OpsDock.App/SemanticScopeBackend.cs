@@ -130,6 +130,31 @@ internal sealed class SemanticScopeBackend
         return backend.Act(reference,kind,text,token,()=>authorized() && !token.IsCancellationRequested && IsCurrent());
     }
 
+    // Native sequences are deliberately confined to a single selected window;
+    // all refs must come from the same observation backend.
+    internal SemanticWindowBackend.SequenceResult InvokeSequence(IReadOnlyList<string> refs,CancellationToken token,Func<bool> authorized)
+    {
+        SemanticWindowBackend? backend=null;
+        bool valid=Mode=="window" && Targets.Count==1 && refs.Count is >=1 and <=SemanticWindowBackend.MaximumSequenceSteps;
+        lock(gate)
+        {
+            if(valid)
+            foreach(string reference in refs)
+            {
+                if(!references.TryGetValue(reference,out var candidate) ||
+                    (backend is not null && !ReferenceEquals(backend,candidate)))
+                {valid=false;break;}
+                backend=candidate;
+            }
+            references.Clear();
+        }
+        if(!valid || backend is null)
+            return new("rejected",refs.Count,0,"unknown_or_expired_control");
+        if(token.IsCancellationRequested || !authorized() || !IsCurrent())
+            return new("rejected",refs.Count,0,"access_revoked");
+        return backend.InvokeSequence(refs,token,()=>authorized()&&!token.IsCancellationRequested&&IsCurrent());
+    }
+
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
     private struct MonitorInfo

@@ -14,10 +14,14 @@ public partial class ShellWindow
 {
     private void ConsumerSettings_Click(object sender, RoutedEventArgs e) => OpenConsumerSettings();
 
-    internal void OpenConsumerSettings()
+    private Window? consumerSettingsWindow;
+    internal void OpenConsumerSettings()=>OpenConsumerSettingsCore(null);
+    internal void OpenConsumerSettingsFromOverlay(Window owner)=>OpenConsumerSettingsCore(owner);
+    private void OpenConsumerSettingsCore(Window? settingsOwner)
     {
         if (System.Windows.Application.Current is not App app) return;
-        if (OwnedWindows.Count != 0) return;
+        if(consumerSettingsWindow is {IsVisible:true} existing){existing.Activate();return;}
+        if(settingsOwner is null&&OwnedWindows.Cast<Window>().Any(w=>w.IsVisible&&w is not SemanticControlWindow))return;
         var state = ConsumerAppearance.Read();
         string Text(string ru, string en) => ConsumerAppearance.Tr(ru, en);
         var body = new StackPanel();
@@ -70,6 +74,16 @@ public partial class ShellWindow
         var voiceRate=AddChoice(options,Text("Скорость озвучки","Speech rate"),
             [Text("Медленно","Slow"),Text("Обычно","Normal"),Text("Быстро","Fast")],
             state.VoiceRate<0?0:state.VoiceRate>0?2:1);
+        var audio=LocalAudioPreferences.Read();
+        var defaultDevice=Text("По умолчанию Windows","Windows default");
+        var missingDevice=Text("Выбранное устройство недоступно","Selected device unavailable");
+        var inputs=LocalVoiceDevices.Choices(LocalVoiceDevices.Inputs(),audio.InputId,defaultDevice,missingDevice);
+        var outputs=LocalVoiceDevices.Choices(LocalVoiceDevices.Outputs(),audio.OutputId,defaultDevice,missingDevice);
+        var microphone=AddChoice(options,Text("Микрофон","Microphone"),inputs.Select(x=>x.Name).ToArray(),LocalVoiceDevices.SelectedIndex(inputs,audio.InputId));
+        var playback=AddChoice(options,Text("Озвучка · устройство вывода","Speech output device"),outputs.Select(x=>x.Name).ToArray(),LocalVoiceDevices.SelectedIndex(outputs,audio.OutputId));
+        microphone.ToolTip=Text("Используется для записи и визуализации только после кнопки «Говорить».","Used for recording and visualization only after pressing Speak.");
+        playback.ToolTip=Text("Устройство вывода локальной озвучки OpsDock. Настройки Windows не меняются.","Local OpsDock speech output. Windows settings are unchanged.");
+        microphone.ToolTip=playback.ToolTip=Text("Выбор применяется при следующем запуске локального сеанса.","Selection applies to the next local session.");
         // Model is bundled and selected automatically; no consumer path setup.
         string? voiceModel=null;
         var seasonal = new System.Windows.Controls.CheckBox
@@ -114,7 +128,9 @@ public partial class ShellWindow
         body.Children.Add(done);
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Min(560, SystemParameters.WorkArea.Height * .72) };
-        var window = ConsumerDialogs.Create(this, Text("Настройки OpsDock", "OpsDock settings"), scroll, 438);
+        var window = ConsumerDialogs.Create(settingsOwner??this, Text("Настройки OpsDock", "OpsDock settings"), scroll, 438);
+        consumerSettingsWindow=window;
+        window.Closed+=(_,_)=>{if(ReferenceEquals(consumerSettingsWindow,window))consumerSettingsWindow=null;};
         done.Click += (_, _) =>
         {
             if (theme.SelectedIndex < 0 || accent.SelectedIndex < 0 || language.SelectedIndex < 0) return;
@@ -126,6 +142,10 @@ public partial class ShellWindow
                 error.Text = Text("Не удалось сохранить настройки.", "Settings could not be saved.");
                 return;
             }
+            if(microphone.SelectedIndex<0||playback.SelectedIndex<0||!(new LocalAudioPreferences(inputs[microphone.SelectedIndex].Id,outputs[playback.SelectedIndex].Id)).Save())
+            {
+                error.Text=Text("Не удалось сохранить аудиоустройства.","Could not save audio devices.");return;
+            }
             if(startupChanged&&!startupRegistration.TrySet(startup.IsChecked==true))
             {
                 error.Text=Text("Оформление сохранено, но автозапуск изменить не удалось.","Appearance saved, but startup registration could not be changed.");
@@ -136,6 +156,7 @@ public partial class ShellWindow
             RefreshConsumerShows();
         };
 
+        if(settingsOwner is not null){window.WindowStartupLocation=WindowStartupLocation.CenterScreen;window.Topmost=true;window.Show();window.Activate();return;}
         try { BeginConsumerModal(); window.ShowDialog(); }
         finally { EndConsumerModal(); }
     }

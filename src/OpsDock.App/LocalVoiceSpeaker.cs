@@ -13,13 +13,14 @@ internal interface ILocalVoiceSpeaker : IDisposable
 internal sealed class LocalVoiceSpeaker : ILocalVoiceSpeaker
 {
     private readonly Action<string> status;
+    private readonly string? outputId;
     private readonly object gate=new();
     private readonly AutoResetEvent changed=new(false);
     private Thread? worker;
     private bool disposed;
     private string? pending,voiceName;
     private int rate=-1,epoch;
-    internal LocalVoiceSpeaker(Action<string> status){this.status=status;}
+    internal LocalVoiceSpeaker(Action<string> status,string? outputId=null){this.status=status;this.outputId=outputId;}
     public void Configure(string? name,int speechRate)
     {
         lock(gate){if(disposed)return;voiceName=string.IsNullOrWhiteSpace(name)?null:name;rate=Math.Clamp(speechRate,-5,5);epoch++;pending=null;changed.Set();}
@@ -58,6 +59,7 @@ internal sealed class LocalVoiceSpeaker : ILocalVoiceSpeaker
                 voice.Speak("",19); // ASYNC | PURGE_BEFORE_SPEAK | IS_NOT_XML
                 if(done)return;
                 if(text is null)continue;
+                if(!LocalVoiceDevices.SetOutput(voice,outputId)){status("Выбранное устройство воспроизведения недоступно. Проверь настройки OpsDock.");continue;}
                 ConfigureVoice(voice,chosen,speed);
                 lock(gate){if(disposed || version!=epoch)continue;}
                 voice.Speak(text,19);

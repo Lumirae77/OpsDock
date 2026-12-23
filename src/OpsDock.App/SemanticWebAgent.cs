@@ -84,6 +84,7 @@ internal sealed class SemanticWebAgent
         CancellationTokenSource? work=null;Task<object>? running=null;string? runningId=null;
 #if OPSDOCK_CONSUMER_VALIDATION
         bool coordinateRunning=false;
+        bool semanticRunning=false;
 #endif
         try
         {
@@ -95,11 +96,13 @@ internal sealed class SemanticWebAgent
                     if(!Current(ct))break;
 #if OPSDOCK_CONSUMER_VALIDATION
                     if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_begin");
+                    if(semanticRunning)SemanticActionQaTrace.Record("agent_action_complete_begin");
 #endif
                     await Complete(runningId!,value,ct).ConfigureAwait(false);
 #if OPSDOCK_CONSUMER_VALIDATION
                     if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_sent");
-                    coordinateRunning=false;
+                    if(semanticRunning)SemanticActionQaTrace.Record("agent_action_complete_sent");
+                    coordinateRunning=false;semanticRunning=false;
 #endif
                     work!.Dispose();work=null;running=null;runningId=null;
                 }
@@ -121,17 +124,25 @@ internal sealed class SemanticWebAgent
                     work.CancelAfter(TimeSpan.FromSeconds(27));runningId=job.Id;
 #if OPSDOCK_CONSUMER_VALIDATION
                     coordinateRunning=job.Request.Op=="coordinate";
+                    semanticRunning=job.Request.Op is "action" or "invoke_sequence";
                     if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_taken");
+                    if(semanticRunning)SemanticActionQaTrace.Record("agent_action_taken");
 #endif
                     running=dispatch(job.Request,work.Token).WaitAsync(work.Token);
                 }
-                await Task.Delay(polled is null?1000:100,ct).ConfigureAwait(false);
+                // Keep polling while a native job is running so Stop can cancel it.
+                // If the job finishes first, deliver its receipt immediately instead
+                // of waiting for the remainder of the idle polling interval.
+                var pause=Task.Delay(polled is null?1000:100,ct);
+                if(running is null) await pause.ConfigureAwait(false);
+                else await Task.WhenAny(running,pause).ConfigureAwait(false);
             }
         }
         finally
         {
 #if OPSDOCK_CONSUMER_VALIDATION
             if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_loop_ended");
+            if(semanticRunning)SemanticActionQaTrace.Record("agent_action_loop_ended");
 #endif
             work?.Cancel();
             if(running is not null) _=running.ContinueWith(t=>{_ = t.Exception;},TaskContinuationOptions.OnlyOnFaulted);

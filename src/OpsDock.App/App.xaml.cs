@@ -626,7 +626,7 @@ public partial class App : System.Windows.Application
     private void ExitApplication()
     {
         _allowShutdown = true;
-        if (_shellWindow is not null) _shellWindow.Close();
+        if (_shellWindow is not null){_shellWindow.CloseSemanticControlForExit();_shellWindow.Close();}
         Shutdown();
     }
 }

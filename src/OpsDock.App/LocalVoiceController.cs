@@ -19,7 +19,9 @@ internal sealed class LocalVoiceController : IDisposable
     private string? model,lastReport;
 
     internal LocalVoiceController(Action<double> level,Action<string> transcript,Action<string> status,Func<LocalVoiceIntent,CancellationToken,Task<string>> command)
-        : this(level,transcript,status,command,new LocalVoiceWhisper(),(l,t)=>new LocalVoiceCapture(l,t),new LocalVoiceSpeaker(status)) {}
+        : this(level,transcript,status,command,LocalAudioPreferences.Read()) {}
+    private LocalVoiceController(Action<double> level,Action<string> transcript,Action<string> status,Func<LocalVoiceIntent,CancellationToken,Task<string>> command,LocalAudioPreferences audio)
+        : this(level,transcript,status,command,new LocalVoiceWhisper(),(l,t)=>new LocalVoiceCapture(l,t,audio.InputId),new LocalVoiceSpeaker(status,audio.OutputId)) {}
     internal LocalVoiceController(Action<double> level,Action<string> transcript,Action<string> status,Func<LocalVoiceIntent,CancellationToken,Task<string>> command,ILocalVoiceRecognizer recognizer,Func<Action<double>,CancellationToken,ILocalVoiceCapture> capture,ILocalVoiceSpeaker speaker)
     {this.level=level;this.transcript=transcript;this.status=status;this.command=command;this.recognizer=recognizer;this.capture=capture;this.speaker=speaker;}
 

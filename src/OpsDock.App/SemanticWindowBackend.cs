@@ -15,7 +15,7 @@ namespace OpsDock.App;
 // callers should schedule them off the UI thread and never retry an uncertain dispatch.
 internal sealed class SemanticWindowBackend
 {
-    internal sealed record Target(BoundWindowIdentity Identity, string Title)
+    internal sealed record Target(BoundWindowIdentity Identity, string Title, BoundWindowIdentity? HostedChild = null)
     {
         public override string ToString() => $"{Title} · PID {Identity.Pid}";
     }
@@ -58,7 +58,8 @@ internal sealed class SemanticWindowBackend
         var result = new List<Target>();
         EnumWindow callback = (hwnd, _) =>
         {
-            if (TryWindow(hwnd) is { } candidate) result.Add(candidate);
+            if (TryWindow(hwnd) is { } candidate)
+                result.Add(candidate with { HostedChild = HostedWindowRoot.TryBind(candidate.Identity) });
             return result.Count < MaxWindows;
         };
         // EnumWindows returns false either for failure or our deliberate limit.
@@ -70,7 +71,10 @@ internal sealed class SemanticWindowBackend
     internal static bool IsDefaultDesktop() => Desktop.DefaultDesktop;
 
     internal bool IsCurrent() =>
-        Desktop.DefaultDesktop && TryWindow(target.Identity.Handle)?.Identity == target.Identity;
+        Desktop.DefaultDesktop && TryWindow(target.Identity.Handle, requireTitle: false)?.Identity == target.Identity &&
+        (target.HostedChild is not { } child || HostedWindowRoot.IsCurrent(target.Identity, child));
+
+    private BoundWindowIdentity UiaIdentity => target.HostedChild ?? target.Identity;
 
     // One Observe creates one short-lived immutable reference set. The actual field
     // values, password UIA subtrees, and text/document contents are not read.
@@ -98,8 +102,8 @@ internal sealed class SemanticWindowBackend
                 ObservationDiagnostic = "target_unavailable";
                 return [];
             }
-            var root = AutomationElement.FromHandle(target.Identity.Handle);
-            if (root is null || root.Current.ProcessId != target.Identity.Pid)
+            var root = AutomationElement.FromHandle(UiaIdentity.Handle);
+            if (root is null || root.Current.ProcessId != UiaIdentity.Pid)
             {
                 ObservationDiagnostic = "uia_root_unavailable";
                 return [];
@@ -179,7 +183,7 @@ internal sealed class SemanticWindowBackend
                     scanned++;
                     try
                     {
-                        if (element.Current.ProcessId != target.Identity.Pid) continue;
+                        if (element.Current.ProcessId != UiaIdentity.Pid) continue;
                         var access = Traversal(element);
                         if (access == TraversalAccess.Denied)
                         {
@@ -193,7 +197,7 @@ internal sealed class SemanticWindowBackend
                         // ControlView can omit structural/password ancestors.
                         if (access == TraversalAccess.KnownNonPassword &&
                             TryDescribeControl(element, windowBounds, out var info,
-                                () => IsDescendantOfRoot(element, rootId, target.Identity.Pid, token)) &&
+                                () => IsDescendantOfRoot(element, rootId, UiaIdentity.Pid, token)) &&
                             allowedBounds(info.Bounds))
                         {
                             int[] id = element.GetRuntimeId();
@@ -405,10 +409,6 @@ internal sealed class SemanticWindowBackend
     {
         ArgumentNullException.ThrowIfNull(authorized);
         if (!TryBeginOperation()) return "busy";
-        bool dispatched = false;
-        bool dispatchCompleted = false;
-        Func<bool>? stillBound = null;
-        nint foreground = 0;
         try
         {
             Entry? expected;
@@ -422,8 +422,68 @@ internal sealed class SemanticWindowBackend
                 observedAt = 0;
                 ++snapshotGeneration;
             }
+            return expected is null ? "rejected" : ExecuteEntry(expected, kind, text, token, authorized);
+        }
+        finally { EndOperation(); }
+    }
 
-            if (expected is null || token.IsCancellationRequested || !authorized())
+    internal sealed record SequenceResult(string Status, int Requested, int Dispatched, string LastStatus);
+    internal const int MaximumSequenceSteps = SemanticRequest.MaximumSequenceSteps;
+
+    // One explicit batch consumes one current observation atomically. The
+    // immutable button intents are never exposed again. Before each action,
+    // ExecuteEntry re-reads the exact element/root identity, name, type, bounds,
+    // ancestry and Invoke pattern. No new selector, coordinate or keyboard
+    // fallback is accepted; no retry when the outcome is uncertain.
+    internal SequenceResult InvokeSequence(IReadOnlyList<string> refs, CancellationToken token, Func<bool> authorized)
+    {
+        ArgumentNullException.ThrowIfNull(authorized);
+        int requested=refs.Count;
+        if(!TryBeginOperation())return new("rejected",requested,0,"busy");
+        try
+        {
+            var intents=new List<Entry>(Math.Min(requested,MaximumSequenceSteps));
+            bool valid=requested is >=1 and <=MaximumSequenceSteps;
+            lock(gate)
+            {
+                valid &= observedAt!=0 && Stopwatch.GetElapsedTime(observedAt)<=SnapshotLifetime;
+                if(valid)
+                foreach(string reference in refs)
+                {
+                    if(!entries.TryGetValue(reference,out var entry) ||
+                        entry.ControlTypeId!=ControlType.Button.Id ||
+                        !entry.Actions.Contains("invoke",StringComparer.Ordinal))
+                    {valid=false;break;}
+                    intents.Add(entry);
+                }
+                entries.Clear();observedAt=0;++snapshotGeneration;
+            }
+            if(!valid || intents.Count!=requested)return new("rejected",requested,0,"unknown_or_expired_control");
+            int completed=0;string last="rejected";
+            foreach(var intent in intents)
+            {
+                if(token.IsCancellationRequested || !authorized())
+                    return new(completed==0?"rejected":"partial",requested,completed,"access_revoked");
+                last=ExecuteEntry(intent,"invoke",null,token,authorized);
+                if(last is "verified" or "dispatched_unverified" or "dispatched_focus_changed")
+                {completed++;continue;}
+                bool unknown=last is "outcome_unknown" or "target_changed_after_dispatch";
+                return new(unknown?"outcome_unknown":completed==0?"rejected":"partial",requested,completed,last);
+            }
+            return new("dispatched_unverified",requested,completed,last);
+        }
+        finally {EndOperation();}
+    }
+
+    private string ExecuteEntry(Entry expected,string kind,string? text,CancellationToken token,Func<bool> authorized)
+    {
+        bool dispatched = false;
+        bool dispatchCompleted = false;
+        Func<bool>? stillBound = null;
+        nint foreground = 0;
+        try
+        {
+            if (token.IsCancellationRequested || !authorized())
                 return "rejected";
             if (!expected.Actions.Contains(kind, StringComparer.Ordinal) ||
                 (kind == MultilineTextPolicy.Kind ? !MultilineTextPolicy.IsValid(text) : kind == "set_text" ? !ValidText(text) : text is not null))
@@ -433,9 +493,9 @@ internal sealed class SemanticWindowBackend
                 TryWindow(target.Identity.Handle)?.Title == expected.WindowTitle;
 
             if (!CheckTarget()) return "target_changed";
-            var root = AutomationElement.FromHandle(target.Identity.Handle);
+            var root = AutomationElement.FromHandle(UiaIdentity.Handle);
             var element = expected.Element;
-            if (root is null || root.Current.ProcessId != target.Identity.Pid ||
+            if (root is null || root.Current.ProcessId != UiaIdentity.Pid ||
                 !root.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId))
                 return "target_changed";
 
@@ -448,12 +508,18 @@ internal sealed class SemanticWindowBackend
                     (kind != "set_text" && kind != MultilineTextPolicy.Kind) ||
                     token.IsCancellationRequested || !authorized() || !IsCurrent() ||
                     !TryWindowBounds(target.Identity.Handle, out var currentBounds))
+                {
+                    SemanticActionQaTrace.Record("receipt_authority_lost");
                     return false;
-                var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
-                return currentRoot is not null &&
-                    currentRoot.Current.ProcessId == target.Identity.Pid &&
-                    currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId) &&
-                    element.Current.ProcessId == target.Identity.Pid &&
+                }
+                var currentRoot = AutomationElement.FromHandle(UiaIdentity.Handle);
+                if (currentRoot is null || currentRoot.Current.ProcessId != UiaIdentity.Pid ||
+                    !currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId))
+                {
+                    SemanticActionQaTrace.Record("receipt_root_changed");
+                    return false;
+                }
+                bool editorCurrent = element.Current.ProcessId == UiaIdentity.Pid &&
                     KnownNonPassword(element) &&
                     element.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) &&
                     element.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty, true) is ControlType type &&
@@ -462,7 +528,9 @@ internal sealed class SemanticWindowBackend
                     element.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty, true) is false &&
                     element.Current.BoundingRectangle == expected.Bounds &&
                     currentBounds.Contains(expected.Bounds) && allowedBounds(expected.Bounds) &&
-                    IsDescendantOfRoot(element, expected.RootId, target.Identity.Pid, token);
+                    IsDescendantOfRoot(element, expected.RootId, UiaIdentity.Pid, token);
+                if (!editorCurrent) SemanticActionQaTrace.Record("receipt_editor_changed");
+                return editorCurrent;
             }
 
             // The action may legitimately replace or remove the control. Scope
@@ -470,12 +538,16 @@ internal sealed class SemanticWindowBackend
             // are informational and do not revoke an otherwise valid share.
             stillBound = () =>
             {
+                // A completed text write can rebuild its UIA editor. That invalidates
+                // exact readback, not the already selected window's authority. Never
+                // accept a new target or dispatch again; require a fresh observation.
                 if (dispatchCompleted && (kind == "set_text" || kind == MultilineTextPolicy.Kind))
-                    return ExactTextReceiptIdentity();
+                    return !token.IsCancellationRequested && authorized() && IsCurrent() &&
+                        TryWindowBounds(target.Identity.Handle, out var currentWindow) && allowedBounds(currentWindow);
                 if (!CheckTarget()) return false;
                 try
                 {
-                    if (element.Current.ProcessId != target.Identity.Pid) return false;
+                    if (element.Current.ProcessId != UiaIdentity.Pid) return false;
                     var currentBounds=element.Current.BoundingRectangle;
                     return currentBounds.IsEmpty || allowedBounds(currentBounds);
                 }
@@ -488,11 +560,11 @@ internal sealed class SemanticWindowBackend
             {
                 if (!CheckTarget() || !TryWindowBounds(target.Identity.Handle, out var bounds))
                     return false;
-                return element.Current.ProcessId == target.Identity.Pid &&
+                return element.Current.ProcessId == UiaIdentity.Pid &&
                     KnownNonPassword(element) &&
                     element.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) &&
                     TryDescribeControl(element, bounds, out var now,
-                        () => IsDescendantOfRoot(element, expected.RootId, target.Identity.Pid, token)) &&
+                        () => IsDescendantOfRoot(element, expected.RootId, UiaIdentity.Pid, token)) &&
                     now.TypeId == expected.ControlTypeId && now.RawName == expected.RawName &&
                     now.Bounds == expected.Bounds && allowedBounds(now.Bounds) && now.Actions.Contains(kind, StringComparer.Ordinal);
             }
@@ -508,8 +580,10 @@ internal sealed class SemanticWindowBackend
                 if (token.IsCancellationRequested || !authorized() || (finalCheck is not null && !finalCheck()) ||
                     token.IsCancellationRequested || !authorized()) return false;
                 dispatched = true; // If provider throws, action outcome is unknown.
+                SemanticActionQaTrace.Record("native_dispatch_begin");
                 perform();
                 dispatchCompleted = true;
+                SemanticActionQaTrace.Record("native_dispatch_returned");
                 return true;
             }
 
@@ -563,10 +637,10 @@ internal sealed class SemanticWindowBackend
                         if (Pattern<TextPattern>(element, TextPattern.Pattern) is not { } document) return null;
                         var range = document.DocumentRange;
                         var enclosing = range.GetEnclosingElement();
-                        if (enclosing is null || enclosing.Current.ProcessId != target.Identity.Pid ||
+                        if (enclosing is null || enclosing.Current.ProcessId != UiaIdentity.Pid ||
                             !KnownNonPassword(enclosing) ||
                             !enclosing.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) ||
-                            !IsDescendantOfRoot(enclosing, expected.RootId, target.Identity.Pid, token) ||
+                            !IsDescendantOfRoot(enclosing, expected.RootId, UiaIdentity.Pid, token) ||
                             !ReceiptCurrent()) return null;
                         return range.GetText(limit);
                     });
@@ -578,8 +652,8 @@ internal sealed class SemanticWindowBackend
                         if (dispatchCompleted)
                             return ExactTextReceiptIdentity() && EligibleEmptyEditor(element);
                         if (!MatchesElement() || !CheckTarget() || !EligibleEmptyEditor(element)) return false;
-                        var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
-                        return currentRoot is not null && currentRoot.Current.ProcessId == target.Identity.Pid &&
+                        var currentRoot = AutomationElement.FromHandle(UiaIdentity.Handle);
+                        return currentRoot is not null && currentRoot.Current.ProcessId == UiaIdentity.Pid &&
                             currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId);
                     }
                     string? ReadEditor(int limit)
@@ -588,10 +662,10 @@ internal sealed class SemanticWindowBackend
                             return null;
                         var range = document.DocumentRange;
                         var enclosing = range.GetEnclosingElement();
-                        if (enclosing is null || enclosing.Current.ProcessId != target.Identity.Pid ||
+                        if (enclosing is null || enclosing.Current.ProcessId != UiaIdentity.Pid ||
                             !KnownNonPassword(enclosing) ||
                             !enclosing.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) ||
-                            !IsDescendantOfRoot(enclosing, expected.RootId, target.Identity.Pid, token) ||
+                            !IsDescendantOfRoot(enclosing, expected.RootId, UiaIdentity.Pid, token) ||
                             !CurrentEditor()) return null;
                         return range.GetText(limit);
                     }
@@ -615,19 +689,24 @@ internal sealed class SemanticWindowBackend
             // Check authority before interpreting focus information. A
             // completed native dispatch is not a verified outcome unless a
             // pattern-specific readback actually established the effect.
-            if (!CurrentAfterDispatch()) return "target_changed_after_dispatch";
+            SemanticActionQaTrace.Record(verified ? "receipt_verified" : "receipt_unverified");
+            if (!CurrentAfterDispatch())
+            {
+                SemanticActionQaTrace.Record("post_dispatch_scope_lost");
+                return "target_changed_after_dispatch";
+            }
             return DispatchReceipt(kind, verified, foreground, GetForegroundWindow());
 
         }
         catch (Exception ex) when (IsProviderFailure(ex))
         {
+            SemanticActionQaTrace.Record(dispatched ? "native_provider_failed_after_dispatch" : "native_provider_failed_before_dispatch");
             if (!dispatched) return "rejected";
             if (!CurrentAfterDispatch()) return "target_changed_after_dispatch";
             if (!dispatchCompleted) return "outcome_unknown";
             return GetForegroundWindow() != foreground
                 ? "dispatched_focus_changed" : "dispatched_unverified";
         }
-        finally { EndOperation(); }
 
         bool CurrentAfterDispatch()
         {
@@ -849,7 +928,7 @@ internal sealed class SemanticWindowBackend
         return true;
     }
 
-    private static Target? TryWindow(nint hwnd)
+    private static Target? TryWindow(nint hwnd, bool requireTitle = true)
     {
         try
         {
@@ -866,10 +945,10 @@ internal sealed class SemanticWindowBackend
                 !HasNormalInteractiveToken(identity.Pid)) return null;
 
             var title = new StringBuilder(1025);
-            if (GetWindowText(hwnd, title, title.Capacity) == 0 ||
-                title.Length >= title.Capacity - 1) return null;
+            var titleLength = GetWindowText(hwnd, title, title.Capacity);
+            if (requireTitle && (titleLength == 0 || title.Length >= title.Capacity - 1)) return null;
             string label = CleanLabel(title.ToString(), 240);
-            if (label.Length == 0 || !identity.IsCurrent()) return null;
+            if ((requireTitle && label.Length == 0) || !identity.IsCurrent()) return null;
             return new(identity, label);
         }
         catch (Exception ex) when (IsProviderFailure(ex))
@@ -880,7 +959,7 @@ internal sealed class SemanticWindowBackend
 
     // Same user, non-elevated medium integrity, interactive Windows session:
     // don't use UIA as an avenue around the normal desktop integrity boundary.
-    private static bool HasNormalInteractiveToken(int pid)
+    internal static bool HasNormalInteractiveToken(int pid, bool requirePackagedAppContainer = false)
     {
         using var process = OpenProcess(0x1000, false, pid);
         if (process.IsInvalid) return false;
@@ -912,6 +991,9 @@ internal sealed class SemanticWindowBackend
                 nint ridAddress = GetSidSubAuthority(sid, (uint)(count - 1));
                 if (ridAddress == 0) return false;
                 int rid = Marshal.ReadInt32(ridAddress);
+                if (requirePackagedAppContainer)
+                    return GetTokenNumber(token, 29, out int appContainer, sizeof(int), out _) &&
+                        appContainer == 1 && rid is >= 0x1000 and < 0x3000;
                 return rid is >= 0x2000 and < 0x3000;
             }
             finally { Marshal.FreeHGlobal(buffer); }
