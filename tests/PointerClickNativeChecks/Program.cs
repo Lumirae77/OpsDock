@@ -16,8 +16,65 @@ internal static class Program
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Pt p);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd,uint flags);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetCursorPos(out Pt point);
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public uint Size; public Box Monitor,Work; public uint Flags; }
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] private static extern nint GetWindowDpiAwarenessContext(nint hwnd);
+    [DllImport("user32.dll")] private static extern int GetAwarenessFromDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd,out Box box);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd,out Box box);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd,ref Pt point);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd,uint flags);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool GetMonitorInfoW(nint monitor,ref MonitorInfo info);
+    private static bool Contains(Box outer,Box inner)=>inner.Left>=outer.Left&&inner.Top>=outer.Top&&inner.Right<=outer.Right&&inner.Bottom<=outer.Bottom;
+    // Test-only finite reason categories; never read/log title, control contents or HWND values.
+    private static string InspectAnchor(SemanticWindowBackend.Target target,SemanticScopeBackend scope)
+    {
+        nint h=target.Identity.Handle,previous=SetThreadDpiAwarenessContext((nint)(-4));
+        if(previous==0)return "thread_physical_dpi_context_failed";
+        try
+        {
+            if(!scope.IsCurrent()||!target.Identity.IsCurrent())return "scope_or_target_identity";
+            if(GetAncestor(h,2)!=h||!IsWindowVisible(h)||!IsWindowEnabled(h)||IsIconic(h))return "root_visibility_or_state";
+            if(GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h))!=2)return "root_not_per_monitor_aware";
+            if(GetDpiForWindow(h)==0)return "root_dpi_unavailable";
+            if((GetAsyncKeyState(1)&0x8000)!=0||(GetAsyncKeyState(2)&0x8000)!=0||(GetAsyncKeyState(4)&0x8000)!=0)return "physical_mouse_button_pressed";
+            var root=AutomationElement.FromHandle(h);
+            if(root is null||root.Current.ProcessId!=target.Identity.Pid||root.GetRuntimeId().Length==0)return "uia_root_identity_unavailable";
+            object password=root.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty,true);
+            if(password is not false)
+            {
+                var role=root.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty,true) as ControlType;
+                if(!ReferenceEquals(password,AutomationElement.NotSupported)||role is null||
+                    (role!=ControlType.Window&&role!=ControlType.Pane&&role!=ControlType.Group)||
+                    root.TryGetCurrentPattern(ValuePattern.Pattern,out _)||root.TryGetCurrentPattern(TextPattern.Pattern,out _))
+                    return "uia_root_password_unverified";
+            }
+            if(!GetWindowRect(h,out var entire)||!GetClientRect(h,out var client)||client.Right<=client.Left||client.Bottom<=client.Top)return "window_client_rect_unavailable";
+            var a=new Pt{X=client.Left,Y=client.Top};var b=new Pt{X=client.Right,Y=client.Bottom};
+            if(!ClientToScreen(h,ref a)||!ClientToScreen(h,ref b))return "client_to_screen_failed";
+            client=new Box{Left=a.X,Top=a.Y,Right=b.X,Bottom=b.Y};
+            if(DwmGetWindowAttribute(h,9,out var capture,Marshal.SizeOf<Box>())!=0)return "dwm_capture_bounds_unavailable";
+            if(!Contains(entire,capture))return "dwm_outside_window_rect";
+            if(!Contains(capture,client))return "client_outside_dwm_capture";
+            var m=MonitorFromWindow(h,0);var info=new MonitorInfo{Size=(uint)Marshal.SizeOf<MonitorInfo>()};
+            if(m==0||!GetMonitorInfoW(m,ref info))return "monitor_geometry_unavailable";
+            if(!Contains(info.Monitor,capture))return "capture_outside_single_monitor";
+            return "visible_root_dpi_uia_and_geometry_pass__stamp_or_race";
+        }
+        catch(Exception){return "uia_or_native_query_failed";}
+        finally{SetThreadDpiAwarenessContext(previous);}
+    }
     [STAThread] private static int Main(string[] args)
     {
+        // Only our QA process; apphost manifest also declares per-monitor V2.
+        // On dotnet-hosted execution this explicitly supplies the same awareness before WPF starts.
+        _=SetProcessDpiAwarenessContext((nint)(-4));
         if(args is ["--fixture",string token] && Guid.TryParseExact(token,"N",out _))return Fixture(token);
         if(args.Length!=0)return 2;
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -35,10 +92,10 @@ internal static class Program
         var app=new Application();
         var button=new Button{Content="Synthetic counter button",Width=180,Height=70};
         int count=0;button.Click+=(_,_)=>File.WriteAllText(FileFor(token),(++count).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var target=new Window{Title="OpsDock pointer fixture "+token,Width=320,Height=240,Left=80,Top=80,Content=new Grid{Children={button}}};
+        var target=new Window{Title="OpsDock pointer fixture "+token,Width=320,Height=240,Left=80,Top=80,WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,AllowsTransparency=false,Content=new Grid{Children={button}}};
         // This distinct top-level synthetic window covers the target button,
         // without changing or touching any other application's state.
-        var cover=new Window{Title="OpsDock pointer cover "+token,Width=320,Height=240,Left=80,Top=80,Topmost=true,Content=new TextBlock{Text="Synthetic cover"}};
+        var cover=new Window{Title="OpsDock pointer cover "+token,Width=190,Height=90,Left=145,Top=155,Topmost=true,WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,AllowsTransparency=false,Content=new TextBlock{Text="Synthetic cover"}};
         app.Startup+=(_,_)=>{target.Show();cover.Show();cover.Activate();};
         return app.Run();
     }
@@ -62,8 +119,10 @@ internal static class Program
             if(target is null)throw new InvalidOperationException("exact fixture target unavailable");
             var scope=new SemanticScopeBackend("window",[target],[]);
             bool authorized=true;
+            // Wait for synthetic WPF layout and DWM geometry to settle; do not retry an action.
+            await Task.Delay(350,ct);
             var anchor=BackgroundCoordinateBackend.CreateAnchor(scope,()=>authorized&&!ct.IsCancellationRequested)
-                ??throw new InvalidOperationException("fixture geometry anchor unavailable");
+                ??throw new InvalidOperationException("fixture geometry anchor unavailable: "+InspectAnchor(target,scope));
             var root=AutomationElement.FromHandle(target.Identity.Handle);
             var button=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button))
                 ??throw new InvalidOperationException("fixture UIA button unavailable");

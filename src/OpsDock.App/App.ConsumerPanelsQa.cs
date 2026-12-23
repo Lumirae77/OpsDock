@@ -115,7 +115,7 @@ public partial class App
             if (screen.FindName("ScreenBridgeConsolePanel") is not Border { Visibility: Visibility.Collapsed } console ||
                 screen.FindName("ScreenBridgeVerifyPanel") is not Border { Visibility: Visibility.Collapsed } ||
                 screen.FindName("ScreenBridgeConsoleToggle") is not Button { IsEnabled: true } toggle ||
-                screen.FindName("AllowWindowControl") is not Button { IsEnabled: true })
+                screen.FindName("AllowWindowControl") is not Button { IsEnabled: false })
                 throw new InvalidOperationException("Console or verification default visibility/control state is wrong.");
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (console.Visibility != Visibility.Visible)
