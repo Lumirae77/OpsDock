@@ -1,0 +1,5 @@
+# V15 — live ChatGPT Free browser acceptance
+
+23 Dec 2026, 19:37 MSK. User-operated normal Thorium and existing OpsDock Browser MCP QA in ChatGPT Free. The new browser extension was installed and the loopback test site granted once; the tab was selected in OpsDock, not via a toolbar click for the session. The user reported exact tool results: start `active`; observe `Counter: 0`; one Add action `dispatched_unverified`, no retry; fresh observe `Counter: 1`; stop `stopped`. This confirms the end-to-end selected DOM-tab path with a real MCP client and actual synthetic tab. The temporary server was stopped, port 8767 no longer listening.
+
+Scope: selected synthetic browser tab only; not a claim that arbitrary sites or desktop applications are supported. User feedback: connection panel should collapse after linking, setup should be clearly visible on first launch, fewer clicks, target about 2 minutes; hide runtime and QA clutter from consumer-facing distribution. Next V16 separately, preserving V15.
