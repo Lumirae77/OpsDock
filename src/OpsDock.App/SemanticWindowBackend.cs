@@ -439,11 +439,39 @@ internal sealed class SemanticWindowBackend
                 !root.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId))
                 return "target_changed";
 
+            // A successful text edit may rename the window or editor (e.g. Unsaved).
+            // Only post-dispatch receipt checking may ignore mutable labels; never
+            // relax the pre-dispatch proof or accept a different root/editor.
+            bool ExactTextReceiptIdentity()
+            {
+                if (!dispatched || !dispatchCompleted ||
+                    (kind != "set_text" && kind != MultilineTextPolicy.Kind) ||
+                    token.IsCancellationRequested || !authorized() || !IsCurrent() ||
+                    !TryWindowBounds(target.Identity.Handle, out var currentBounds))
+                    return false;
+                var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
+                return currentRoot is not null &&
+                    currentRoot.Current.ProcessId == target.Identity.Pid &&
+                    currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId) &&
+                    element.Current.ProcessId == target.Identity.Pid &&
+                    KnownNonPassword(element) &&
+                    element.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) &&
+                    element.GetCurrentPropertyValue(AutomationElement.ControlTypeProperty, true) is ControlType type &&
+                    type.Id == expected.ControlTypeId &&
+                    element.GetCurrentPropertyValue(AutomationElement.IsEnabledProperty, true) is true &&
+                    element.GetCurrentPropertyValue(AutomationElement.IsOffscreenProperty, true) is false &&
+                    element.Current.BoundingRectangle == expected.Bounds &&
+                    currentBounds.Contains(expected.Bounds) && allowedBounds(expected.Bounds) &&
+                    IsDescendantOfRoot(element, expected.RootId, target.Identity.Pid, token);
+            }
+
             // The action may legitimately replace or remove the control. Scope
             // and target must remain current, but provider focus changes alone
             // are informational and do not revoke an otherwise valid share.
             stillBound = () =>
             {
+                if (dispatchCompleted && (kind == "set_text" || kind == MultilineTextPolicy.Kind))
+                    return ExactTextReceiptIdentity();
                 if (!CheckTarget()) return false;
                 try
                 {
@@ -529,13 +557,7 @@ internal sealed class SemanticWindowBackend
                     if (!Dispatch(() => value.SetValue(text!))) return "target_changed";
                     // Never query ValuePattern.Current.Value: it has no length cap.
                     // Read a bounded TextPattern range of the exact authorized element only.
-                    bool ReceiptCurrent()
-                    {
-                        if (!MatchesElement() || !CheckTarget()) return false;
-                        var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
-                        return currentRoot is not null && currentRoot.Current.ProcessId == target.Identity.Pid &&
-                            currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId);
-                    }
+                    bool ReceiptCurrent() => ExactTextReceiptIdentity();
                     verified = VerifyBoundedTextReceipt(text!, ReceiptCurrent, limit =>
                     {
                         if (Pattern<TextPattern>(element, TextPattern.Pattern) is not { } document) return null;
@@ -553,6 +575,8 @@ internal sealed class SemanticWindowBackend
                 {
                     bool CurrentEditor()
                     {
+                        if (dispatchCompleted)
+                            return ExactTextReceiptIdentity() && EligibleEmptyEditor(element);
                         if (!MatchesElement() || !CheckTarget() || !EligibleEmptyEditor(element)) return false;
                         var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
                         return currentRoot is not null && currentRoot.Current.ProcessId == target.Identity.Pid &&
