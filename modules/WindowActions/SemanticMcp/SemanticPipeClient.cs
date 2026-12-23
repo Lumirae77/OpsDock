@@ -68,6 +68,21 @@ internal sealed class SemanticPipeClient
         return PipeReply.Failed("OpsDock returned an invalid response; outcome is unknown, not retried.");
     }
 
+    // Internal heartbeat: never exposed as a tool and never grants control.
+    internal async Task SendHealthAsync(CancellationToken stop)
+    {
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            using var pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+            await pipe.ConnectAsync(limit.Token);
+            await Program.WriteLineAsync(pipe,Encoding.UTF8.GetBytes("{\"op\":\"helper_health\"}"),limit.Token);
+            _=await new BoundedLineReader(pipe).ReadAsync(1024,limit.Token);
+        }
+        catch(Exception e) when(e is IOException or OperationCanceledException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or PlatformNotSupportedException or Win32Exception){}
+    }
+
     internal async Task<PipeReply> CallAsync(PipeRequest request, CancellationToken stop)
     {
         if (!McpRelay.IsValidPipeRequest(request)) return PipeReply.Failed("Invalid semantic request.");

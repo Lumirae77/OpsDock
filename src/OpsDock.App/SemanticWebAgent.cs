@@ -82,6 +82,9 @@ internal sealed class SemanticWebAgent
         lifetime.CancelAfter(TimeSpan.FromMinutes(10));
         var ct=lifetime.Token;
         CancellationTokenSource? work=null;Task<object>? running=null;string? runningId=null;
+#if OPSDOCK_CONSUMER_VALIDATION
+        bool coordinateRunning=false;
+#endif
         try
         {
             while(Current(ct))
@@ -90,7 +93,14 @@ internal sealed class SemanticWebAgent
                 {
                     var value=await running.ConfigureAwait(false);
                     if(!Current(ct))break;
+#if OPSDOCK_CONSUMER_VALIDATION
+                    if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_begin");
+#endif
                     await Complete(runningId!,value,ct).ConfigureAwait(false);
+#if OPSDOCK_CONSUMER_VALIDATION
+                    if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_sent");
+                    coordinateRunning=false;
+#endif
                     work!.Dispose();work=null;running=null;runningId=null;
                 }
                 var polled=await Poll(ct).ConfigureAwait(false);
@@ -109,6 +119,10 @@ internal sealed class SemanticWebAgent
                     if(running is not null)throw new InvalidDataException("Concurrent normal job.");
                     work=CancellationTokenSource.CreateLinkedTokenSource(ct);
                     work.CancelAfter(TimeSpan.FromSeconds(27));runningId=job.Id;
+#if OPSDOCK_CONSUMER_VALIDATION
+                    coordinateRunning=job.Request.Op=="coordinate";
+                    if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_taken");
+#endif
                     running=dispatch(job.Request,work.Token).WaitAsync(work.Token);
                 }
                 await Task.Delay(polled is null?1000:100,ct).ConfigureAwait(false);
@@ -116,6 +130,9 @@ internal sealed class SemanticWebAgent
         }
         finally
         {
+#if OPSDOCK_CONSUMER_VALIDATION
+            if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_loop_ended");
+#endif
             work?.Cancel();
             if(running is not null) _=running.ContinueWith(t=>{_ = t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
             work?.Dispose();

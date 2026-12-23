@@ -43,6 +43,8 @@ internal sealed class SemanticControlWindow : Window
     private readonly W.ComboBox assistantMode = new() { MinHeight=34,SelectedIndex=0 };
     private readonly W.ComboBox scopeMode = new() { MinHeight = 34, SelectedIndex = 0 };
     private readonly W.ComboBox connectionChoice=new(){MinHeight=38,SelectedIndex=0,Margin=new(0,0,0,8)};
+    private readonly W.TextBlock localConnectionStatus=new(){FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)};
+    private bool LocalMcpReady=>fixtureQaRunning||connectionHost?.LocalHelperConnected==true;
     private int connectionSelection;
     private bool UseWebConnection=>connectionSelection==0;
     private Uri? ActiveWebOrigin=>!LocalMode&&UseWebConnection?webOrigin:null;
@@ -322,7 +324,10 @@ internal sealed class SemanticControlWindow : Window
         copy.ToolTip=T("Выполни команду в терминале один раз, чтобы добавить локальный сервер OpsDock в Codex.","Run once in a terminal to add the local OpsDock server to Codex.");
         copyConfig.ToolTip=T("JSON содержит путь к OpsDock.SemanticMcp.exe и параметр --config с путём к настройкам. Для совместимого локального MCP-клиента.","JSON contains the OpsDock.SemanticMcp.exe path and --config argument. For a compatible local MCP client.");
         codexConnection.Children.Add(Heading(T("Codex","Codex")));
-        var codexHelp=new W.TextBlock{Text=T("1. Скопируй команду. 2. Выполни её в терминале один раз. 3. Открой новый чат Codex. Привязка Web не нужна.","1. Copy the command. 2. Run it once in a terminal. 3. Open a new Codex chat. No Web device link needed."),
+        AutomationProperties.SetAutomationId(localConnectionStatus,"SemanticLocalConnectionStatus");
+        AutomationProperties.SetName(localConnectionStatus,T("Состояние локального MCP","Local MCP connection status"));
+        codexConnection.Children.Add(localConnectionStatus);
+        var codexHelp=new W.TextBlock{Text=T("1. Скопируй команду. 2. Выполни в терминале один раз. 3. Открой новый чат Codex и дождись подключения. Привязка Web не нужна.","1. Copy the command. 2. Run it once in a terminal. 3. Open a new Codex chat and wait for the connection. No Web link needed."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,7)};
         codexHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
         codexConnection.Children.Add(codexHelp);codexConnection.Children.Add(copy);
@@ -341,7 +346,7 @@ internal sealed class SemanticControlWindow : Window
         advancedCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
         codexConnection.Children.Add(advancedCard);
         connectionCard=Card(connection);
-        scopeSurface=Card(scopeCard);body.Children.Add(scopeSurface);body.Children.Add(connectionCard);
+        scopeSurface=Card(scopeCard);body.Children.Add(connectionCard);body.Children.Add(scopeSurface);
         var actions = new W.StackPanel();
         actions.Children.Add(Heading(T("3. Элементы и действия", "3. Controls and actions")));
         observe = Button(T("Обновить элементы", "Refresh controls"), "SemanticObserve", async () => { await RouteAsync(new("observe"), CancellationToken.None); });
@@ -993,9 +998,10 @@ internal sealed class SemanticControlWindow : Window
         {
             webDevice=null;
             connectionChoice.SelectedIndex=1;
-            if(UseWebConnection||ActiveWebOrigin is not null||scopeSurface.Visibility!=Visibility.Visible||
-               scopeMode.SelectedIndex!=0||scopeMode.Items.Count!=6||Mode!="window"||SessionExists)
-                throw new InvalidOperationException("Local MCP transport must expose scope without web binding and without a grant.");
+            bool helperConnected=connectionHost?.LocalHelperConnected==true;
+            if(UseWebConnection||ActiveWebOrigin is not null||scopeSurface.Visibility!=(helperConnected?Visibility.Visible:Visibility.Collapsed)||
+               scopeMode.SelectedIndex!=0||scopeMode.Items.Count!=6||Mode!="window"||SessionExists||!helperConnected&&start.IsEnabled)
+                throw new InvalidOperationException("Local MCP scope must wait for actual matching helper health, without web binding or implicit grant.");
         }
         finally{connectionChoice.SelectedIndex=0;webDevice=savedBinding;UpdateButtons();}
         if(!UseWebConnection||scopeMode.Items.Count!=ScopeChoices(LocalMode).Length || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
@@ -1171,8 +1177,14 @@ internal sealed class SemanticControlWindow : Window
         refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=launchSite.IsEnabled=!exists&&!scanningWindows;
         bool selected=Mode switch { "app-launch"=>false, "launch"=>!LocalMode&&SelectedLaunchUrl is not null, "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
             "desktop"=>availableMonitors.Count>0, _=>windows.SelectedItems.Count==1 };
-        bool webReady=!UseWebConnection||ActiveWebOrigin is { } origin&&
-            (fixtureQaRunning||webDevice is { } linked&&PersistentDeviceClient.Valid(linked,origin));
+        bool webReady=UseWebConnection?ActiveWebOrigin is { } origin&&
+            (fixtureQaRunning||webDevice is { } linked&&PersistentDeviceClient.Valid(linked,origin)):LocalMcpReady;
+        bool helperConnected=connectionHost?.LocalHelperConnected==true;
+        localConnectionStatus.Text=helperConnected?T("Локальный MCP подключён · управление выключено до запуска сеанса","Local MCP connected · control stays off until a session starts"):
+            connectionHost is null?T("Локальный сервер недоступен","Local server unavailable"):
+            T("Ожидаю подключение Codex · после команды открой новый чат","Waiting for Codex · open a new chat after running the command");
+        if(exists&&helperConnected)localConnectionStatus.Text=T("Локальный MCP подключён","Local MCP connected");
+        localConnectionStatus.SetResourceReference(W.TextBlock.ForegroundProperty,helperConnected?"SuccessBrush":"SecondaryTextBrush");
         start.IsEnabled=!exists&&!scanningWindows&&!NativeBusy&&selected&&linkStop is null&&
             (LocalMode||connectionHost is not null&&webReady);
         RefreshDeviceUi(exists);
@@ -1194,7 +1206,7 @@ internal sealed class SemanticControlWindow : Window
 
     private void ApplyDisclosure(bool linked,bool exists)
     {
-        bool setupOnly=UseWebConnection&&!LocalMode&&!linked&&!fixtureQaRunning&&!exists;
+        bool setupOnly=!LocalMode&&!(UseWebConnection?linked:LocalMcpReady)&&!fixtureQaRunning&&!exists;
         // Presentation only; existing authorization and Start guards are unchanged.
         scopeSurface.Visibility=setupOnly?Visibility.Collapsed:Visibility.Visible; MinHeight=setupOnly?330:470;
         if(webOrigin is null||linkDevice is null||webHelp is null)return;
@@ -1232,7 +1244,7 @@ internal sealed class SemanticControlWindow : Window
 
     private void Start(bool remoteArm=false)
     {
-        if (closed || SessionExists || NativeBusy || !start.IsEnabled || (remoteArm&&LocalMode)) return;
+        if (closed || SessionExists || NativeBusy || !start.IsEnabled || (remoteArm&&LocalMode)||!LocalMode&&!UseWebConnection&&!LocalMcpReady) return;
         if(Mode=="launch")
         {
             if(remoteArm&&!LocalMode&&SelectedLaunchUrl is { } url)StartLaunch(url);
@@ -1262,7 +1274,7 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task<AppStatus> PrepareAppAsync(string catalogId,CancellationToken choiceStop)
     {
-        if(closed||SessionExists||LocalMode||Mode!="app-launch"||!AppModeAvailable||connectionHost is not { } host||fixtureQaRunning||UseWebConnection&&ActiveWebOrigin is null)return new("idle");
+        if(closed||SessionExists||LocalMode||Mode!="app-launch"||!AppModeAvailable||connectionHost is not { } host||fixtureQaRunning||UseWebConnection&&ActiveWebOrigin is null||!UseWebConnection&&!LocalMcpReady)return new("idle");
         host.Advance();
         var next=new AppShare(new AppLaunchSession(appCatalog,new WindowsStartAppLauncher()),host.Epoch);
         Volatile.Write(ref appShare,next);UpdateButtons();
@@ -1315,7 +1327,7 @@ internal sealed class SemanticControlWindow : Window
 
     private void StartLaunch(string url)
     {
-        if(SessionExists||LocalMode||connectionHost is null||UseWebConnection&&ActiveWebOrigin is null||!LaunchContract.TryUri(url,out _))return;
+        if(SessionExists||LocalMode||connectionHost is null||UseWebConnection&&ActiveWebOrigin is null||!UseWebConnection&&!LocalMcpReady||!LaunchContract.TryUri(url,out _))return;
         IUriLauncher launcher;
 #if OPSDOCK_CONSUMER_VALIDATION
         if(fixtureQaRunning)launcher=qaUriLauncher??throw new InvalidOperationException("QA must inject the URI launcher.");
@@ -1901,6 +1913,9 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task<object> CoordinateAsync(Share s,SemanticRequest req,CancellationToken token)
     {
+#if OPSDOCK_CONSUMER_VALIDATION
+        CoordinateQaTrace.Record("coordinate_start");
+#endif
         // Consume on every attempt, including denied or stale. No reuse after await.
         var witness=Interlocked.Exchange(ref s.CoordinateWitness,null);
         if(req.Coordinate is not { } request||req.WebJob is null||req.WebLease is null||
@@ -1918,10 +1933,21 @@ internal sealed class SemanticControlWindow : Window
         try
         {
             string outcome=await BackgroundCoordinateBackend.DispatchAsync(witness,request,Current,limit.Token,work=>RunNative(work).WaitAsync(limit.Token));
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record(outcome);
+#endif
             if(!Current()&&!outcome.StartsWith("not_dispatched:",StringComparison.Ordinal))outcome="outcome_unknown";
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record(outcome);
+#endif
             s.Controls=[];controls.ItemsSource=null;value.Clear();
             if(outcome is "outcome_unknown" or "partial_cancelled" or "dispatched_unverified_scope_changed" or "target_changed")
+            {
+#if OPSDOCK_CONSUMER_VALIDATION
+                CoordinateQaTrace.Record("coordinate_revoking");
+#endif
                 RevokeIf(s,T("Действие не подтверждено; доступ отозван. Не повторяй автоматически.","Coordinate outcome unknown; access revoked. Do not retry."));
+            }
             if(outcome.StartsWith("not_dispatched:",StringComparison.Ordinal))
             {
                 string reason=outcome["not_dispatched:".Length..];
@@ -1931,7 +1957,11 @@ internal sealed class SemanticControlWindow : Window
             }
             return new{ok=outcome=="dispatched_unverified",status=outcome,mustObserveAgain=true,retry=false};
         }
-        catch(Exception){RevokeIf(s,T("Действие прервано; не повторяй автоматически.","Coordinate action interrupted; do not retry."));return new{ok=false,status="outcome_unknown",mustObserveAgain=true,retry=false};}
+        catch(Exception){
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record("coordinate_catch");
+#endif
+            RevokeIf(s,T("Действие прервано; не повторяй автоматически.","Coordinate action interrupted; do not retry."));return new{ok=false,status="outcome_unknown",mustObserveAgain=true,retry=false};}
         finally{s.Busy=false;if(!closed)UpdateButtons();}
     }
 

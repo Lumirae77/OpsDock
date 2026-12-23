@@ -129,6 +129,16 @@ if (args.Contains("--pipes"))
         await p.WriteAsync(Encoding.UTF8.GetBytes(json+"\n"),timeout.Token);
         return await SemanticPipeEndpoint.ReadLineAsync(p,262144,timeout.Token);
     }
+    int healthCalls=0,handlerCalls=0;bool helperTrusted=false;
+    await using var healthEndpoint=new SemanticPipeEndpoint((_,_)=>{
+        handlerCalls++;return Task.FromResult<object>(new{ok=true,status="unexpected"});
+    },helperHealth:_=>{healthCalls++;return helperTrusted;});
+    Check(SemanticRequest.Parse("""{"op":"helper_health"}""")==null,"helper health cannot enter web/model semantic parser");
+    Check((await Call("""{"op":"helper_health"}""",healthEndpoint.Name))!.Contains("helper_unverified"),"unverified local peer denied");
+    helperTrusted=true;
+    Check((await Call("""{"op":"helper_health"}""",healthEndpoint.Name))!.Contains("helper_alive"),"verified local peer heartbeat accepted");
+    Check((await Call("""{"op":"helper_health","ref":"fake"}""",healthEndpoint.Name))!.Contains("malformed_request"),"health extra fields denied");
+    Check(healthCalls==2&&handlerCalls==0,"health never dispatches scope or control handler");
     var action = Call("{\"op\":\"action\",\"ref\":\"a\",\"kind\":\"invoke\"}");
     await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
     Check((await Call("{\"op\":\"status\"}"))!.Contains("\"status\":\"status\""),"status while action pending");

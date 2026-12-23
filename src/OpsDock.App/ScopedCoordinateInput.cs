@@ -50,12 +50,23 @@ internal static class ScopedCoordinateInput
         {
             string? semantic;
             try { semantic=semanticClick(request.Start,()=>Gate()&&frameCurrent()); }
-            catch(Exception) { return "outcome_unknown"; }
+            catch(Exception) {
+#if OPSDOCK_CONSUMER_VALIDATION
+                CoordinateQaTrace.Record("semantic_route_exception");
+#endif
+                return "outcome_unknown";
+            }
+#if OPSDOCK_CONSUMER_VALIDATION
+            CoordinateQaTrace.Record(semantic is null?"semantic_route_denied":"semantic_route_terminal");
+#endif
             if(semantic is not null)return semantic;
             if(cancel.IsCancellationRequested||!grantCurrent())return "not_dispatched:access_revoked";
             if(!endpoint.IsCurrent())return "not_dispatched:scope_changed";
             if(!frameCurrent())return "not_dispatched:frame_expired";
         }
+#if OPSDOCK_CONSUMER_VALIDATION
+        CoordinateQaTrace.Record("legacy_route");
+#endif
         var first=endpoint.Resolve(request.Start);
         if(first is null)return "not_dispatched:input_blocked";
         var initial=first.Value;

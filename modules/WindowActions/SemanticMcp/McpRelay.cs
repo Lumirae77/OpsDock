@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace OpsDock.SemanticMcp;
 
-internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeReply>> callPipe)
+internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeReply>> callPipe, Action? onInitialized = null)
 {
     internal const int LineLimit = 65_536;
     private static readonly string[] Versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -111,8 +111,8 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
                 // in particular an id-less stop does not touch the pipe.
                 if (notification)
                 {
-                    if (method == "notifications/initialized" && initializing)
-                        initialized = true;
+                    if (method == "notifications/initialized" && initializing && !initialized)
+                    { initialized = true; onInitialized?.Invoke(); }
                     return null;
                 }
 

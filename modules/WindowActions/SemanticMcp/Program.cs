@@ -48,7 +48,22 @@ internal static class Program
         };
 
         var client = new SemanticPipeClient(pipeName);
-        var relay = new McpRelay(client.CallAsync);
+        var initialized=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var relay = new McpRelay(client.CallAsync,()=>initialized.TrySetResult());
+        var health=HeartbeatAsync();
+        async Task HeartbeatAsync()
+        {
+            try
+            {
+                await initialized.Task.WaitAsync(shutdown.Token);
+                while(!shutdown.IsCancellationRequested)
+                {
+                    await client.SendHealthAsync(shutdown.Token);
+                    await Task.Delay(TimeSpan.FromSeconds(4),shutdown.Token);
+                }
+            }
+            catch(OperationCanceledException){}
+        }
         try
         {
             await RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), relay, shutdown.Token);
@@ -63,6 +78,7 @@ internal static class Program
             Console.Error.WriteLine("MCP stdio transport closed.");
             return 1;
         }
+        finally{shutdown.Cancel();await health;}
     }
 
     private static async Task RunAsync(Stream input, Stream output, McpRelay relay, CancellationToken stop)

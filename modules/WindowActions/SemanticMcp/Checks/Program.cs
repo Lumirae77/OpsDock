@@ -34,6 +34,32 @@ static class Checks
         Expect(response!.RootElement.GetProperty("error").GetProperty("code").GetInt32() == code, $"error {code}: {request}");
     }
 
+    private static async Task HealthHandshake(bool pipes)
+    {
+        int initialized=0,calls=0;
+        var relay=new McpRelay((_,_)=>{calls++;return Task.FromResult(new PipeReply("{}",false));},()=>initialized++);
+        await Request(relay,"""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        Expect(initialized==0,"health not started before valid initialize");
+        await Handshake(relay);
+        Expect(initialized==1&&calls==0,"health only after stdio initialized and no control dispatch");
+        await Request(relay,"""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        Expect(initialized==1,"duplicate initialized not another health loop");
+        using var rejected=await Request(relay,"""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"helper_health","arguments":{}}}""");
+        Expect(rejected!.RootElement.TryGetProperty("error",out _)&&calls==0,"health not exposed to model");
+        if(!pipes)return;
+        string name=NewPipe();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var server=new NamedPipeServerStream(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+        var serverWork=Task.Run(async()=>{
+            await server.WaitForConnectionAsync(timeout.Token);
+            var raw=await new BoundedLineReader(server).ReadAsync(1024,timeout.Token);
+            Expect(raw is not null&&Encoding.UTF8.GetString(raw)=="""{"op":"helper_health"}""","health uses exact bounded local pipe wire");
+            await Program.WriteLineAsync(server,Encoding.UTF8.GetBytes("""{"ok":true,"status":"helper_alive"}"""),timeout.Token);
+        });
+        await new SemanticPipeClient(name).SendHealthAsync(timeout.Token);
+        await serverWork;
+    }
+
     private static async Task Protocol()
     {
         var calls = new List<PipeRequest>();
@@ -217,6 +243,7 @@ static class Checks
     public static async Task<int> Main(string[] args)
     {
         if (args.Length != 0 && args is not ["--protocol-only"]) return 2;
+        await HealthHandshake(!args.Contains("--protocol-only"));
         await Protocol();
         await Lines();
         await WireCodec();

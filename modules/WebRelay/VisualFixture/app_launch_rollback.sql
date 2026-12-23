@@ -57,7 +57,7 @@ begin
  elsif l.submitted>=199 or exists(select from opsdock_private.job where lease_id=p_lease and state in ('queued','taken','done')) then return 'busy';
  end if;
  if l.submitted>=200 then return 'limit';end if;
- insert into opsdock_private.job values(p_lease,p_id,h,o,'queued',p_request,null,least(l.expires_at,d+interval '30 seconds',case when o='coordinate' then l.frame_expires else l.expires_at end));
+ insert into opsdock_private.job values(p_lease,p_id,h,o,'queued',p_request,null,least(l.expires_at,d+interval '30 seconds'));
  if o in ('coordinate','frame','action','point','report','start','stop') and l.capability='visual-window' then
   update opsdock_private.lease set frame_id=null,frame_job_id=null,frame_width=null,frame_height=null,frame_expires=null,frame_delivered=false where lease_id=p_lease;
  end if;

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Windows.Threading;
 using OpsDock.Infrastructure;
@@ -15,6 +18,43 @@ internal sealed class SemanticConnectionHost : IAsyncDisposable
     private long epoch;
     private int disposed;
     private int webPairing;
+    private readonly object helperGate=new();
+    private int helperPid;
+    private long helperBirth,helperSeen;
+    internal bool LocalHelperConnected
+    {
+        get
+        {
+            lock(helperGate)
+            {
+                if(helperSeen==0||Stopwatch.GetElapsedTime(helperSeen)>=TimeSpan.FromSeconds(12))return false;
+                try{using var p=Process.GetProcessById(helperPid);return !p.HasExited&&p.StartTime.ToUniversalTime().Ticks==helperBirth;}
+                catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception){return false;}
+            }
+        }
+    }
+    private bool ObserveHelper(NamedPipeServerStream pipe)
+    {
+        if(lifetime.IsCancellationRequested||!OperatingSystem.IsWindows()||
+           !GetNamedPipeClientProcessId(pipe.SafePipeHandle,out uint pid)||pid==0||pid>int.MaxValue)return false;
+        try
+        {
+            using var p=Process.GetProcessById((int)pid);
+            using var own=Process.GetCurrentProcess();
+            string expected=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"SemanticMcp","OpsDock.SemanticMcp.exe"));
+            string? actual=p.MainModule?.FileName;
+            if(p.HasExited||p.SessionId!=own.SessionId||actual is null||
+               !string.Equals(Path.GetFullPath(actual),expected,StringComparison.OrdinalIgnoreCase))return false;
+            long birth=p.StartTime.ToUniversalTime().Ticks;
+            lock(helperGate){helperPid=(int)pid;helperBirth=birth;helperSeen=Stopwatch.GetTimestamp();}
+            return true;
+        }
+        catch(Exception e) when(e is ArgumentException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {return false;}
+    }
+    [DllImport("kernel32.dll",SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint pid);
     internal string PipeName=>endpoint.Name;
     internal string ConfigPath {get;}
     internal long Epoch=>Interlocked.Read(ref epoch);
@@ -28,7 +68,7 @@ internal sealed class SemanticConnectionHost : IAsyncDisposable
             ()=>Volatile.Read(ref panel)?.ConnectionAuthorized()??true,
             ()=>Volatile.Read(ref panel)?.ConnectionFrameEnabled()??false,
             ()=>Volatile.Read(ref panel)?.ConnectionFrameEpoch()??0,
-            pipeName:name,sessionGeneration:()=>Epoch);
+            pipeName:name,sessionGeneration:()=>Epoch,helperHealth:ObserveHelper);
     }
 
     internal void Attach(SemanticControlWindow next)

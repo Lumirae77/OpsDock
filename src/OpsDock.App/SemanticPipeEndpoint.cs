@@ -130,6 +130,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
     private readonly Func<bool>? frameAuthorized;
     private readonly Func<long>? frameGeneration;
     private readonly Func<long>? sessionGeneration;
+    private readonly Func<NamedPipeServerStream,bool>? helperHealth;
     private readonly Mutex? profileInstance;
     private int disposed;
     internal string Name { get; }
@@ -137,7 +138,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
     internal SemanticPipeEndpoint(Func<SemanticRequest, CancellationToken, Task<object>> handler,
         CancellationToken authorization = default, Func<bool>? responseAuthorized = null,
         Func<bool>? frameAuthorized = null, Func<long>? frameGeneration = null,
-        string? pipeName = null, Func<long>? sessionGeneration = null)
+        string? pipeName = null, Func<long>? sessionGeneration = null, Func<NamedPipeServerStream,bool>? helperHealth = null)
     {
         Name = pipeName ?? SemanticConnectionConfig.Prefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
         if (!SemanticConnectionConfig.ValidName(Name)) throw new ArgumentException("Invalid semantic pipe identity.");
@@ -150,6 +151,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
             profileInstance = instance;
         }
         this.sessionGeneration = sessionGeneration;
+        this.helperHealth=helperHealth;
         this.handler = handler;
         this.authorization = authorization;
         this.responseAuthorized = responseAuthorized;
@@ -208,7 +210,11 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
                     read.CancelAfter(TimeSpan.FromSeconds(4));
                     var line = await ReadLineAsync(pipe, MaximumRequest, read.Token).ConfigureAwait(false);
                     var request = line is null ? null : SemanticRequest.Parse(line);
-                    if (request is null) response = Error("malformed_request");
+                    // Exact local-only heartbeat is intentionally NOT in SemanticRequest.Parse
+                    // or model tool definitions. It is not a scope authorization.
+                    if(line=="{\"op\":\"helper_health\"}" && helperHealth is not null)
+                        response=helperHealth(pipe)?new {ok=true,status="helper_alive"}:Error("helper_unverified");
+                    else if (request is null) response = Error("malformed_request");
                     else
                     {
                         request = request with { SessionEpoch = sessionEpoch };

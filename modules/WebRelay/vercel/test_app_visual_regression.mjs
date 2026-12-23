@@ -13,6 +13,7 @@ await db.exec(await fs.readFile(new URL('../../WindowActions/LaunchOnlyPrototype
 await db.exec(await fs.readFile(new URL('../VisualFixture/visual_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/frame_diagnostic_migration.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_receipt_deadline_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/app_launch_migration.sql',import.meta.url),'utf8'));
 await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[M,N]);
 const f=async(name,args)=>(await db.query('select opsdock_private.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args)).rows[0].value;
@@ -144,6 +145,7 @@ try{
  yes((await db.query('select frame_id is null and not frame_delivered as cleared from opsdock_private.lease where lease_id=$1',[revokeArm.lease])).rows[0].cleared,'native revoke clears witness metadata');
  // Diagnostic rollback restores exact legacy complete, preserving grant and witness enforcement.
  await db.exec(await fs.readFile(new URL('../VisualFixture/app_launch_rollback.sql',import.meta.url),'utf8'));
+ await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_receipt_deadline_rollback.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('../VisualFixture/frame_diagnostic_rollback.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_rollback.sql',import.meta.url),'utf8'));
  const rbArm=(await call('/device/arm-visual',{...args,arm_nonce:'8'.repeat(64)},link.device_token)).body;await trip(rbArm,'start',{}, {ok:true,status:'active'});
