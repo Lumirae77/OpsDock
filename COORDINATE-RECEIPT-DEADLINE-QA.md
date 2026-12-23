@@ -1,0 +1,18 @@
+# V9 isolated coordinate receipt deadline correction
+
+**Observed:** real V10 Free coordinate job cancelled; no synthetic counter increment. Exact deployed V9 submit expression used frame expiry for both admission and receipt. Red Node/PGlite reproduced old clamp. This is a proven defect; it is not proof that the particular live job cancellation did not also involve local fault-revocation.
+
+**Minimal SQL:** one function replacement, same signature/owner/ACL: change only INSERT job expiry from min(lease expiration, submission+30s, coordinate frame expiration) to min(lease expiration, submission+30s). All existing admission checks remain (visual-window, coordinate consent, started, exact delivered fresh frame ID and pixel bounds), witness metadata immediately cleared, no duplicate, Stop preemption unchanged. It does NOT extend the native immutable local 15s monotonic witness, same-size exact WGC hash recapture, subsequent 2s proof, epoch/Stop/authorization gate or one-use behavior. Late transport may reach local agent but must reject before any input. The supplied native V10 policy test proves stale witness rejected before semantic or native-message routes; replay rejected. Existing MCP waiting bound 28.5s, job/receipt max 30s subject to lease cap. No indefinite retry.
+
+**Why not modify take:** after admission current V9 clears frame expiry with the witness; retaining it would require new independent job metadata. Native already independently rejects old IDs and expiry, regardless of transport TTL. A future enhancement may retain per-job dispatch threshold and set queued-only terminal frame_expired before handoff; must never convert taken/possibly-dispatched operations into certain denial. Do not infer native action from queue state.
+
+**Local fault terminal receipts (proposal only):** when CoordinateAsync invokes RevokeIf before returning unknown/scope_changed, local Stop token and epoch invalidate WaitAsync and Current(), then finally revoke_agent cancels normal output. Do not relax normal cross-epoch response gate. Future separate authenticated terminal_coordinate endpoint could accept strictly finite safe status metadata from exact old coordinate job, emitted by controller before fault-induced revoke (never on explicit user Stop), atomically revoke lease/cancel other jobs/mark that exact taken job done. Result permits only DB-marked terminal metadata to original authorized requester despite revoked lease; actual Stop/preempt/replaced lease rejects. Never send frame, raw error, title, text, or old normal result. This requires separate design and tests, not included. Do not automatically retry uncertain dispatch.
+
+**Deployment:** after reviewing exact pg_get_functiondef(submit) against current V9 visual migration and no active trial, apply coordinate_receipt_deadline_migration.sql to existing V9 database ONLY. Reversible via coordinate_receipt_deadline_rollback.sql to exact prior submit. No deployment here. V10 app migration defines a different submit body; don't apply this V9 function atop active app schema. When upgrading from fixed V9 to V10, update corresponding INSERT expression in V10 app_launch_migration.sql and app_launch_rollback.sql as well, preserving app scope and rollback to fixed V9; separately QA that variant.
+
+**Tests:** in repository with v9 fixtures and dependencies, from modules/WebRelay/vercel:
+node test_coordinate_deadline.mjs
+node test_coordinate_deadline_visual_regression.mjs
+Native policy test from V10 pointer-capable checkout (no actual Windows actions):
+dotnet run --project tests/CoordinateDeadlineNativeChecks -c Release
+The native tests link existing source; no native production code is changed by this migration. All database/HTTP tests are synthetic and local.
