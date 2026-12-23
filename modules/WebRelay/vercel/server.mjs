@@ -173,7 +173,8 @@ export function makeHandler(config,db,jwks=createRemoteJWKSet(new URL(config.iss
       if(body.op==='complete'&&exact(body,'op,lease,id,response')&&opaque(body.id)&&object(body.response)&&Buffer.byteLength(JSON.stringify(body.response))<=262144){
         let response=body.response;
         if(Object.hasOwn(response,'frame')||response.status==='frame'){
-          if(config.visualEnabled!==true||!validateEncryptedFrame(response))response={ok:false,status:'frame_rejected',retry:false};
+          if(config.visualEnabled!==true)response={ok:false,status:'frame_disabled',retry:false};
+          else if(!validateEncryptedFrame(response))response={ok:false,status:'frame_rejected',reason:'envelope_invalid',retry:false};
         }
         return await db('complete',[...args,body.id,response])==='done'?reply(200,{ok:true}):reply(409,{error:'stale'});
       }

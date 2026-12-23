@@ -12,6 +12,7 @@ await db.exec(await fs.readFile(new URL('../proposed_queue.sql',import.meta.url)
 await db.exec(await fs.readFile(new URL('../../WindowActions/LaunchOnlyPrototype/DatabaseFixture/prototype_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/visual_migration.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_migration.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../VisualFixture/frame_diagnostic_migration.sql',import.meta.url),'utf8'));
 await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[M,N]);
 const f=async(name,args)=>(await db.query('select opsdock_private.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args)).rows[0].value;
 const conf=configFromEnv({OPSDOCK_ORIGIN:'https://opsdock-example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',OPSDOCK_MCP_CLIENT:M,OPSDOCK_ENROLL_CLIENT:N,OPSDOCK_CODE_PEPPER:'9'.repeat(64),OPSDOCK_JWT_ALG:'ES256',OPSDOCK_WEB_ENABLED:'true',OPSDOCK_VISUAL_COORDINATE_ENABLED:'true',OPSDOCK_LAUNCH_ONLY_ENABLED:'true'});
@@ -65,6 +66,10 @@ try{
  yes(val(await call('/mcp',rpc('frame'),other)).status==='idle','cross-account denied');
  yes(val(await call('/mcp',rpc('frame'),mcp)).status==='denied','start required');
  yes((await trip(arm,'start',{}, {ok:true,status:'active'})).ok,'visual active receipt');
+ for(const status of ['coordinate_scope_required','coordinate_unavailable','frame_expired','target_changed']){const result=await trip(arm,'frame',{}, {ok:false,status,detail:'PRIVATE TITLE',retry:true});assert.deepEqual(result,{ok:false,status,retry:false});yes(true,'native frame error preserved '+status);}
+ const badReason=await trip(arm,'frame',{}, {ok:false,status:'frame_rejected',reason:'PRIVATE TITLE',retry:true});yes(badReason.reason==='database_rejected'&&!JSON.stringify(badReason).includes('PRIVATE TITLE'),'unknown error sanitized');
+ const staleWait=call('/mcp',rpc('frame'),mcp),staleJob=await take(arm),stale=encrypted(arm,staleJob,{capturedAtUnixMs:Date.now()-20000});await finish(arm,staleJob,stale.response);const staleResult=val(await staleWait);yes(staleResult.reason==='frame_timestamp_invalid'&&!staleResult.retry,'SQL rejects expired frame with bounded reason');
+
  yes((await call('/mcp',rpc('frame',{frame_key:'attacker'}),mcp)).body.error.code===-32602,'model cannot set public key');
  yes(val(await call('/mcp',rpc('open_url',{url:'https://www.youtube.com/'}),mcp)).status==='denied','visual scope cannot launch');
  const fakeID=randomUUID();yes(val(await call('/mcp',rpc('click',{frame_id:fakeID,x:0,y:0}),mcp)).status==='denied','unknown witness denied');
@@ -100,9 +105,9 @@ try{
  // A plaintext frame sent by a malicious/buggy native agent is never persisted.
  const plainWait=call('/mcp',rpc('frame'),mcp),plainJob=await take(arm),plain=encrypted(arm,plainJob);
  const {encrypted:ignored,...meta}=plain.response.frame;yes((await finish(arm,plainJob,{ok:true,status:'frame',frame:{...meta,data:plain.data}})).body.ok,'plaintext rejected and sanitized completion');
- yes((await plainWait).body.result.isError&&(await db.query('select response is null as cleared from opsdock_private.job where id=$1',[plainJob.id])).rows[0].cleared,'no plaintext frame returned or stored');
+ const plainResult=(await plainWait).body.result;yes(plainResult.isError&&plainResult.structuredContent.reason==='envelope_invalid'&&(await db.query('select response is null as cleared from opsdock_private.job where id=$1',[plainJob.id])).rows[0].cleared,'no plaintext frame returned or stored');
  const brokenWait=call('/mcp',rpc('frame'),mcp),brokenJob=await take(arm),broken=encrypted(arm,brokenJob);broken.response.frame.encrypted.tag=Buffer.alloc(16).toString('base64');
- await finish(arm,brokenJob,broken.response);yes((await brokenWait).body.result.isError,'tampered tag rejected');
+ await finish(arm,brokenJob,broken.response);const brokenResult=(await brokenWait).body.result;yes(brokenResult.isError&&brokenResult.structuredContent.reason==='decrypt_failed','tampered tag rejected with bounded reason');
  yes(val(await call('/mcp',rpc('click',{frame_id:broken.response.frame.frame_id,x:1,y:1}),mcp)).status==='denied','unverified ciphertext cannot authorize coordinate');
  const exp=await frame(arm);await db.query("update opsdock_private.lease set frame_expires=now()-interval '1 second' where lease_id=$1",[arm.lease]);
  yes(val(await call('/mcp',rpc('click',{frame_id:exp.frame_id,x:1,y:1}),mcp)).status==='denied','expired witness denied');
@@ -137,6 +142,7 @@ try{
  yes((await call('/agent',{op:'revoke',lease:revokeArm.lease},revokeArm.agent_token)).body.ok,'native revoke confirmed');
  yes((await db.query('select frame_id is null and not frame_delivered as cleared from opsdock_private.lease where lease_id=$1',[revokeArm.lease])).rows[0].cleared,'native revoke clears witness metadata');
  // Diagnostic rollback restores exact legacy complete, preserving grant and witness enforcement.
+ await db.exec(await fs.readFile(new URL('../VisualFixture/frame_diagnostic_rollback.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('../VisualFixture/coordinate_diagnostic_rollback.sql',import.meta.url),'utf8'));
  const rbArm=(await call('/device/arm-visual',{...args,arm_nonce:'8'.repeat(64)},link.device_token)).body;await trip(rbArm,'start',{}, {ok:true,status:'active'});
  const rbFrame=await frame(rbArm),rbWait=call('/mcp',rpc('click',{frame_id:rbFrame.frame_id,x:1,y:1}),mcp),rbJob=await take(rbArm);
