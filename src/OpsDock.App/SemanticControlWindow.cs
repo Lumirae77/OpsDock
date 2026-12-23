@@ -43,7 +43,7 @@ internal sealed class SemanticControlWindow : Window
 
     private readonly W.ComboBox assistantMode = new() { MinHeight=34,SelectedIndex=0 };
     private readonly W.ComboBox scopeMode = new() { MinHeight = 34, SelectedIndex = 0 };
-    private readonly W.ComboBox connectionChoice=new(){MinHeight=38,SelectedIndex=0,Margin=new(0,0,0,8)};
+    private readonly W.ComboBox connectionChoice=new(){MinHeight=34,SelectedIndex=0,Margin=new(0,0,0,4)};
     private readonly W.TextBlock localConnectionStatus=new(){FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)};
     private bool LocalMcpReady=>fixtureQaRunning||connectionHost?.LocalHelperConnected==true;
     private int connectionSelection;
@@ -128,6 +128,10 @@ internal sealed class SemanticControlWindow : Window
     private readonly W.TextBlock scopeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0,6,0,0) };
     private readonly W.Button refresh, start, arm, stop, observe, execute, copy, copyConfig;
     private readonly W.Border connectionCard, scopeSurface;
+    private readonly W.Expander webDetails=new(){IsExpanded=true,Margin=new(0,3,0,0)};
+    private readonly W.Expander codexDetails=new(){IsExpanded=true,Margin=new(0,3,0,0)};
+    private readonly ConnectionDetailsState webDetailsState=new(),codexDetailsState=new();
+    private bool applyingConnectionDetails;
     private readonly W.WrapPanel webBindingActions=new(){Margin=new(0,0,0,4)};
     private bool? bindingActionsCompact;
     private W.TextBlock? connectionTitle, setupHint;
@@ -149,6 +153,15 @@ internal sealed class SemanticControlWindow : Window
         linkDevice.IsEnabled=!exists;
         unlinkDevice.IsEnabled=!exists&&linkStop is null&&linked;
         deviceStatus.Text=linked?T("Компьютер привязан","Computer linked"):T("Компьютер не привязан","Computer not linked");
+    }
+    internal static bool HasValidWebBinding()
+    {
+        try
+        {
+            var origin=ReadWebOrigin();
+            return origin is not null&&PersistentDeviceStore.Load(OpsDock.Infrastructure.AppPaths.DataDirectory,origin) is { } binding&&PersistentDeviceClient.Valid(binding,origin);
+        }
+        catch(Exception){return false;}
     }
     private static Uri? ReadWebOrigin()
     {
@@ -231,7 +244,11 @@ internal sealed class SemanticControlWindow : Window
         AutomationProperties.SetAutomationId(launchSite,"SemanticLaunchSite");
         launchSite.ToolTip=T("Только выбранный сайт, только один запуск. Никаких окон или экрана.","Only the selected website, one launch. No window or screen access.");
         scopeCard.Children.Add(launchSite);
-        browserSetup.Content=T("Настроить расширение браузера","Set up browser extension"); AutomationProperties.SetAutomationId(browserSetup,"SemanticBrowserSetup"); browserSetup.ToolTip=T("Однократная установка: в браузере открой страницу расширений, включи режим разработчика и загрузи эту папку.","One-time setup: open browser extensions, enable developer mode and load this folder."); browserSetup.Click+=(_,_)=>{status.Text=BrowserConsumerRegistration.OpenExtensionFolder()?T("Загрузи открытую папку как расширение и разреши нужный сайт.","Load the opened folder as an extension and grant the site."):T("Не удалось подготовить расширение.","Could not prepare the extension.");}; scopeCard.Children.Add(browserSetup);
+        browserSetup.Content=T("Настроить расширение браузера","Set up browser extension"); AutomationProperties.SetAutomationId(browserSetup,"SemanticBrowserSetup"); browserSetup.ToolTip=T("Однократная установка: в браузере открой страницу расширений, включи режим разработчика и загрузи эту папку.","One-time setup: open browser extensions, enable developer mode and load this folder."); browserSetup.Click+=(_,_)=>{
+            if(!BrowserConsumerRegistration.OpenExtensionFolder()){status.Text=T("Не удалось подготовить расширение.","Could not prepare the extension.");return;}
+            try{System.Windows.Clipboard.SetText(BrowserConsumerRegistration.ExtensionDirectory);status.Text=T("Путь скопирован. В браузере включи режим разработчика, выбери загрузку распакованного расширения, вставь путь и разреши сайт.","Path copied. In the browser, enable developer mode, load unpacked, paste the path and grant the site.");}
+            catch(Exception){status.Text=T("Загрузи открытую папку как расширение и разреши нужный сайт.","Load the opened folder as an extension and grant the site.");}
+        }; scopeCard.Children.Add(browserSetup);
         appPicker=new AppLaunchPicker(appCatalog,PrepareAppAsync,()=>Revoke(T("Разрешение запуска приложения отозвано.","App launch permission revoked."))){Visibility=Visibility.Collapsed};
         scopeCard.Children.Add(appPicker);
         scopeCard.Children.Add(scopeHint);
@@ -261,6 +278,14 @@ internal sealed class SemanticControlWindow : Window
         connection.Children.Add(connectionChoice);
         var webConnection=new W.StackPanel();
         var codexConnection=new W.StackPanel{Visibility=Visibility.Collapsed};
+        var webDetailBody=new W.StackPanel();
+        var codexDetailBody=new W.StackPanel();
+        webDetails.Content=webDetailBody;codexDetails.Content=codexDetailBody;
+        webDetails.Header=codexDetails.Header=T("Настройки подключения","Connection settings");
+        webDetails.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+        codexDetails.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
+        AutomationProperties.SetAutomationId(webDetails,"SemanticWebDetails");
+        AutomationProperties.SetAutomationId(codexDetails,"SemanticCodexDetails");
         connection.Children.Add(webConnection);connection.Children.Add(codexConnection);
         // Transport can change only while stopped and not pairing. Reset local
         // scope selection; do not carry a previous selection into a different path.
@@ -279,21 +304,27 @@ internal sealed class SemanticControlWindow : Window
             windows.SelectedIndex=-1;monitors.SelectedIndex=-1;launchSite.SelectedIndex=-1;
             ApplyMode();UpdateButtons();
         };
-        connectionTitle=Heading(T("Подключить ChatGPT","Connect ChatGPT")); webConnection.Children.Add(connectionTitle);
+        connectionTitle=Heading(T("Подключить ChatGPT","Connect ChatGPT")); webDetailBody.Children.Add(connectionTitle);
         setupHint=new W.TextBlock{Text=webOrigin is null?
             T("Веб-сервис пока не настроен. Эта тестовая сборка не подключается к обычному чату в браузере.",
             "The web service is not configured. This test build cannot connect to ordinary web chat."):
             T("Войди в браузере, чтобы привязать этот компьютер. Управление не начнётся автоматически.","Sign in in your browser to link this computer. Control does not start automatically."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,8)};
         setupHint.ToolTip=T("Лимиты зависят от тарифа и модели ChatGPT.","Usage limits depend on your ChatGPT plan and model.");
-        setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webConnection.Children.Add(setupHint);
+        setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webDetailBody.Children.Add(setupHint);
         if(webOrigin is { } origin)
         {
-            var add=Button(T("Скопировать адрес для ChatGPT","Copy ChatGPT address"),"SemanticCopyWebAddress",()=>
+            var add=Button(T("Скопировать MCP и открыть ChatGPT","Copy MCP address and open ChatGPT"),"SemanticCopyWebAddress",()=>
             {
-                System.Windows.Clipboard.SetText(new Uri(origin,"/mcp").AbsoluteUri);
-                pairing.Text=T("ChatGPT → Плагины → Добавить пользовательский MCP → вставь адрес и войди.",
-                    "ChatGPT → Plugins → Add custom MCP server → paste the address and sign in.");
+                var address=new Uri(origin,"/mcp").AbsoluteUri;
+                try
+                {
+                    System.Windows.Clipboard.SetText(address);
+                    Process.Start(new ProcessStartInfo("https://chatgpt.com/"){UseShellExecute=true});
+                    pairing.Text=T("ChatGPT → Плагины → Добавить пользовательский MCP → вставь адрес и войди.",
+                        "ChatGPT → Plugins → Add custom MCP server → paste the address and sign in.");
+                }
+                catch(Exception){pairing.Text=address;}
                 return Task.CompletedTask;
             });
             ReadDevice();
@@ -305,13 +336,13 @@ internal sealed class SemanticControlWindow : Window
             unlinkDevice.Margin=new Thickness(0,4,8,4);unlinkDevice.MinHeight=30;unlinkDevice.Padding=new Thickness(8,4,8,4);
             // Direct actions stay beside the connection status; no extra settings panel.
             webBindingActions.Children.Add(linkDevice);webBindingActions.Children.Add(unlinkDevice);
-            webConnection.Children.Add(webBindingActions);
+            webDetailBody.Children.Add(webBindingActions);
             var pluginHelp=new W.TextBlock{Text=T("Добавь OpsDock в плагины ChatGPT один раз, если ещё не добавил. Codex запускать не нужно.", "Add OpsDock to your ChatGPT plugins once, if you have not done so. No need to launch Codex."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
             pluginHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
-            webConnection.Children.Add(pluginHelp);
-            webConnection.Children.Add(add);
+            webDetailBody.Children.Add(pluginHelp);
+            webDetailBody.Children.Add(add);
         }
-        webConnection.Children.Add(pairing);
+        webDetailBody.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
         pairingCode.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
         pairingCode.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
@@ -325,7 +356,7 @@ internal sealed class SemanticControlWindow : Window
         AutomationProperties.SetAutomationId(pairingCopy,"SemanticPairingCopyCode");
         pairingCopy.Click+=(_,_)=>CopyPairingCode();
         pairingCodePanel.Children.Add(pairingCode);pairingCodePanel.Children.Add(pairingCopy);
-        webConnection.Children.Add(pairingCodePanel);
+        webDetailBody.Children.Add(pairingCodePanel);
         pairingAddress.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
         pairingAddress.SetResourceReference(W.Control.ForegroundProperty,"PrimaryTextBrush");
         pairingAddress.SetResourceReference(W.Control.BorderBrushProperty,"BorderBrush");
@@ -336,19 +367,19 @@ internal sealed class SemanticControlWindow : Window
         var copyAddress=Button(T("Копировать ссылку","Copy link"),"SemanticPairingCopyAddress",()=>{
             if(verificationUri is not null)System.Windows.Clipboard.SetText(verificationUri.AbsoluteUri);
             return Task.CompletedTask;});
-        browserPanel.Children.Add(Row(reopen,copyAddress));webConnection.Children.Add(browserPanel);
+        browserPanel.Children.Add(Row(reopen,copyAddress));webDetailBody.Children.Add(browserPanel);
         copy = Button(T("Скопировать команду Codex", "Copy Codex terminal command"), "SemanticCopyMcp", () => { CopyCommand(); return Task.CompletedTask; });
         copyConfig=Button(T("Скопировать JSON локального MCP","Copy local MCP JSON"),"SemanticCopyMcpJson",()=>{CopyConfiguration();return Task.CompletedTask;});
         copy.ToolTip=T("Выполни команду в терминале один раз, чтобы добавить локальный сервер OpsDock в Codex.","Run once in a terminal to add the local OpsDock server to Codex.");
         copyConfig.ToolTip=T("JSON содержит путь к OpsDock.SemanticMcp.exe и параметр --config с путём к настройкам. Для совместимого локального MCP-клиента.","JSON contains the OpsDock.SemanticMcp.exe path and --config argument. For a compatible local MCP client.");
-        codexConnection.Children.Add(Heading(T("Codex","Codex")));
+        codexDetailBody.Children.Add(Heading(T("Codex","Codex")));
         AutomationProperties.SetAutomationId(localConnectionStatus,"SemanticLocalConnectionStatus");
         AutomationProperties.SetName(localConnectionStatus,T("Состояние локального MCP","Local MCP connection status"));
         codexConnection.Children.Add(localConnectionStatus);
         var codexHelp=new W.TextBlock{Text=T("1. Скопируй команду. 2. Выполни в терминале один раз. 3. Открой новый чат Codex и дождись подключения. Привязка Web не нужна.","1. Copy the command. 2. Run it once in a terminal. 3. Open a new Codex chat and wait for the connection. No Web link needed."),
             TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,0,0,7)};
         codexHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
-        codexConnection.Children.Add(codexHelp);codexConnection.Children.Add(copy);
+        codexDetailBody.Children.Add(codexHelp);codexDetailBody.Children.Add(copy);
         var advanced=new W.StackPanel{Margin=new(4,4,0,0)};
         advanced.Children.Add(new W.TextBlock{Text=T("Если клиент поддерживает локальные MCP, скопируй JSON и используй command и args при добавлении сервера. Для браузера не подходит.","If your client supports local MCP, copy JSON and use command and args when adding a server. Not for the browser."),TextWrapping=TextWrapping.Wrap,FontSize=12});
         advanced.Children.Add(copyConfig);
@@ -362,7 +393,12 @@ internal sealed class SemanticControlWindow : Window
         var advancedCard=new W.Border{CornerRadius=new(11),BorderThickness=new(1),Padding=new(9,6,9,7),Margin=new(0,5,0,0),Child=localTools};
         advancedCard.SetResourceReference(W.Border.BackgroundProperty,"ControlBackgroundBrush");
         advancedCard.SetResourceReference(W.Border.BorderBrushProperty,"BorderBrush");
-        codexConnection.Children.Add(advancedCard);
+        codexDetailBody.Children.Add(advancedCard);
+        webConnection.Children.Add(webDetails);codexConnection.Children.Add(codexDetails);
+        webDetails.Expanded+=(_,_)=>OnConnectionDetailsChanged(web:true);
+        webDetails.Collapsed+=(_,_)=>OnConnectionDetailsChanged(web:true);
+        codexDetails.Expanded+=(_,_)=>OnConnectionDetailsChanged(web:false);
+        codexDetails.Collapsed+=(_,_)=>OnConnectionDetailsChanged(web:false);
         connectionCard=Card(connection);
         scopeSurface=Card(scopeCard);body.Children.Add(connectionCard);body.Children.Add(scopeSurface);
         var actions = new W.StackPanel();
@@ -1001,13 +1037,13 @@ internal sealed class SemanticControlWindow : Window
                 throw new InvalidOperationException("Binding actions are missing.");
             ApplyDisclosure(false,false);
             CaptureDisclosureForQa("unlinked");
-            if(scopeSurface.Visibility!=Visibility.Collapsed||linkDevice.Parent!=webBindingActions||
+            if(!webDetails.IsExpanded||scopeSurface.Visibility!=Visibility.Collapsed||linkDevice.Parent!=webBindingActions||
                unlinkDevice.Parent!=webBindingActions||unlinkDevice.Visibility!=Visibility.Collapsed||
                !Equals(linkDevice.Content,T("Подключить ChatGPT","Connect ChatGPT"))||linkDevice.MinHeight!=44)
                 throw new InvalidOperationException("Unlinked web setup must show one main connect action.");
             ApplyDisclosure(true,false);
             CaptureDisclosureForQa("linked");
-            if(scopeSurface.Visibility!=Visibility.Visible||linkDevice.Parent!=webBindingActions||
+            if(webDetails.IsExpanded||scopeSurface.Visibility!=Visibility.Visible||linkDevice.Parent!=webBindingActions||
                unlinkDevice.Parent!=webBindingActions||unlinkDevice.Visibility!=Visibility.Visible||
                !Equals(linkDevice.Content,T("Привязать заново","Relink"))||linkDevice.MinHeight!=30||unlinkDevice.MinHeight!=30||
                linkDevice.ToolTip is not string relinkHint||string.IsNullOrWhiteSpace(relinkHint)||
@@ -1242,11 +1278,37 @@ internal sealed class SemanticControlWindow : Window
         UpdateOverlay();
     }
 
+    private void OnConnectionDetailsChanged(bool web)
+    {
+        if(applyingConnectionDetails)return;
+        bool linked=web?webOrigin is { } origin&&webDevice is { } device&&PersistentDeviceClient.Valid(device,origin):LocalMcpReady;
+        bool pairing=web&&linkStop is not null;
+        var state=web?webDetailsState:codexDetailsState;
+        var expander=web?webDetails:codexDetails;
+        state.SetUserExpanded(expander.IsExpanded,linked,pairing);
+        if(!linked||pairing)
+        {
+            applyingConnectionDetails=true;
+            try{expander.IsExpanded=true;}finally{applyingConnectionDetails=false;}
+        }
+    }
+
     private void ApplyDisclosure(bool linked,bool exists)
     {
         bool setupOnly=!LocalMode&&!(UseWebConnection?linked:LocalMcpReady)&&!fixtureQaRunning&&!exists;
         // Presentation only; existing authorization and Start guards are unchanged.
         scopeSurface.Visibility=setupOnly?Visibility.Collapsed:Visibility.Visible; MinHeight=setupOnly?330:470;
+        applyingConnectionDetails=true;
+        try
+        {
+            webDetails.IsExpanded=webDetailsState.Update(!LocalMode&&UseWebConnection,linked,linkStop is not null);
+            codexDetails.IsExpanded=codexDetailsState.Update(!LocalMode&&!UseWebConnection,LocalMcpReady,false);
+            webDetails.Header=linked?T("Подключено · настройки","Connected · settings"):T("Настройки подключения","Connection settings");
+            codexDetails.Header=LocalMcpReady?T("Подключено · настройки","Connected · settings"):T("Настройки подключения","Connection settings");
+            if(deviceStatus is not null)deviceStatus.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
+            localConnectionStatus.Visibility=LocalMcpReady?Visibility.Collapsed:Visibility.Visible;
+        }
+        finally{applyingConnectionDetails=false;}
         if(webOrigin is null||linkDevice is null||unlinkDevice is null)return;
         if(connectionTitle is not null)connectionTitle.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
         if(deviceStatus is not null)deviceStatus.Text=linked?T("Компьютер подключён","Computer connected"):T("Компьютер не подключён","Computer not connected");
@@ -1515,7 +1577,7 @@ internal sealed class SemanticControlWindow : Window
         if(linkStop is { } existing){existing.Cancel();return;}
         if(SessionExists||closed||!UseWebConnection||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
         using var stopLink=new CancellationTokenSource();
-        linkStop=stopLink;pairing.Text=T("Подключаюсь к серверу…","Connecting to server…");UpdateButtons();
+        bool linkSucceeded=false;linkStop=stopLink;pairing.Text=T("Подключаюсь к серверу…","Connecting to server…");UpdateButtons();
         try
         {
             #if OPSDOCK_CONSUMER_VALIDATION
@@ -1536,7 +1598,7 @@ internal sealed class SemanticControlWindow : Window
                 try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
                 return;
             }
-            try{PersistentDeviceStore.Save(OpsDock.Infrastructure.AppPaths.DataDirectory,binding,relay);webDevice=binding;}
+            try{PersistentDeviceStore.Save(OpsDock.Infrastructure.AppPaths.DataDirectory,binding,relay);webDevice=binding;linkSucceeded=true;}
             catch
             {
                 try{await PersistentDeviceClient.RevokeAsync(client,binding,relay,CancellationToken.None);}catch(Exception){}
@@ -1549,7 +1611,7 @@ internal sealed class SemanticControlWindow : Window
             T("Сервер не ответил вовремя. Проверь интернет/VPN и повтори.","Server did not respond in time. Check your internet/VPN and try again.");}
         catch(System.Net.Http.HttpRequestException){if(!closed)pairing.Text=T("Не удалось связаться с сервером. Проверь интернет/VPN и повтори.","Could not reach the server. Check your internet/VPN and try again.");}
         catch(Exception){if(!closed)pairing.Text=T("Сервер не подтвердил подключение. Повтори попытку.","Server did not confirm connection. Try again.");}
-        finally{ClearPairingCode();linkStop=null;if(!closed)UpdateButtons();}
+        finally{ClearPairingCode();linkStop=null;if(linkSucceeded)webDetailsState.MarkLinkSucceeded();if(!closed)UpdateButtons();}
     }
 
     private async Task UnlinkWebDeviceAsync(Uri relay)

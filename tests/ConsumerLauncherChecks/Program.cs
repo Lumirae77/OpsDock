@@ -1,0 +1,2 @@
+using System.IO;
+File.WriteAllLines(Path.Combine(AppContext.BaseDirectory,"launcher-proof.txt"),[Environment.CurrentDirectory,Environment.GetEnvironmentVariable("OPSDOCK_DATA_HOME")??"",Environment.GetEnvironmentVariable("OPSDOCK_BROWSER_QA_ENABLED")??""]);

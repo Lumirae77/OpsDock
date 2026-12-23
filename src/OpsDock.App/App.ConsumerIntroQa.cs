@@ -1,3 +1,4 @@
+using OpsDock.App.Services;
 #if OPSDOCK_CONSUMER_VALIDATION
 using System.IO;
 using System.Windows;
@@ -20,6 +21,7 @@ public partial class App
             window.FindName("ConsumerStartCommander") is not null || _startupQaAgent is not { Starts: 0, StatusReads: 0 })
             throw new InvalidOperationException("The standalone home is not ready.");
         await window.VerifyStartupIdleForQaAsync();
+        ConsumerWelcome.VerifyForQa(window);
         window.VerifyConsumerTipsForQa();
         if(window.FindName("ConsumerLocalVoiceButton") is not Button {IsVisible:true} || window.FindName("ConsumerShowButton") is not null)
             throw new InvalidOperationException("Consumer home does not offer exactly the two new scenarios.");

@@ -85,6 +85,7 @@ public partial class ShellWindow : Window
                 InitializeSemanticConnection();
                 AttachConsumerTips();
                 ConsumerSemanticButton.Focus();
+                _=Dispatcher.InvokeAsync(()=>{if(IsVisible&&Services.ConsumerWelcome.ShowIfNeeded(this))OpenSemanticControl();},DispatcherPriority.ApplicationIdle);
                 return;
             }
             await viewModel.Dashboard.LoadAsync();
