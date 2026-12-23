@@ -1,7 +1,7 @@
 # QA only; explicit manual invocation. No admin, no auto registration.
-param([Parameter(Mandatory=$true)][ValidateSet('Chrome','Edge','Chromium')][string]$Browser,[switch]$Unregister)
+param([Parameter(Mandatory=$true)][ValidateSet('Chrome','Edge','Chromium','Thorium')][string]$Browser,[switch]$Unregister)
 $ErrorActionPreference='Stop'
-$roots=@{Chrome='HKCU:\Software\Google\Chrome\NativeMessagingHosts';Edge='HKCU:\Software\Microsoft\Edge\NativeMessagingHosts';Chromium='HKCU:\Software\Chromium\NativeMessagingHosts'}
+$roots=@{Chrome='HKCU:\Software\Google\Chrome\NativeMessagingHosts';Edge='HKCU:\Software\Microsoft\Edge\NativeMessagingHosts';Chromium='HKCU:\Software\Chromium\NativeMessagingHosts';Thorium='HKCU:\SOFTWARE\Thorium\NativeMessagingHosts'}
 $name='com.lumirae.opsdock.qa'; $key=Join-Path $roots[$Browser] $name
 $manifest=Join-Path $PSScriptRoot 'native-host-manifest.json'; $exe=Join-Path $PSScriptRoot 'NativeHost\publish\OpsDock.BrowserQaHost.exe'
 if($Unregister){if(Test-Path -LiteralPath $key){$owned=Get-Item -LiteralPath $key;if($owned.GetValue('') -ne $manifest -or $owned.SubKeyCount -ne 0 -or @($owned.GetValueNames()|Where-Object {$_ -ne ''}).Count -ne 0){throw 'Not exclusively owned by this QA package'}; Remove-Item -LiteralPath $key};Write-Host 'QA registration removed';exit}

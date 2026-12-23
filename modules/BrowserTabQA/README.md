@@ -18,3 +18,6 @@ The native messaging host is registered only during an explicitly approved local
 ## Test evidence
 
 16 session policy, 10 DOM fixture simulation, 8 framed native host protocol and 8 mocked extension worker checks (42 total); .NET 10 build 0 warnings/errors. No real browser extension/native messaging test yet. V12 desktop build untouched.
+
+## Live Thorium QA PASS — 2026-12-23
+Windows x64 native host publish succeeded (SHA256 F2B1FFDC985545178511A67417828D338088F72468B5CA0CE57C4C363BAFACE7). Published executable's framed protocol independently passed 8/8. Thorium 154 custom native messaging key verified in installed binary. Created a separate empty profile, registered the QA-only native host, served the exact local fixture, and loaded the extension. User clicked its toolbar action once; counter changed. Actual `NativeHost/publish/browser-qa-result.log`: `2026-12-23T15:04:58.5545546+00:00 PASS one click, counter 0->1, stopped`. Temporary host registration and loopback server removed and verified. Existing browser profile was not altered. This confirms standalone extension/native messaging only; next integrate with the existing OpsDock MCP using an explicit tab grant. No general website or Free control claim from this prototype.
