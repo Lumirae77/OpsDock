@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "OpsDock Browser MCP QA",
+  "version": "0.1.0",
+  "description": "Bind one local synthetic QA tab to OpsDock. No broad host permissions.",
+  "minimum_chrome_version": "106",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "OpsDock MCP QA \u2014 bind local test tab"
+  },
+  "background": {
+    "service_worker": "worker.mjs",
+    "type": "module"
+  },
+  "incognito": "split",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuBqWu0KBGRue7VTWcpyV/MlfD094OI+VfqgHo9th+hD66C/xZNJfCy2kFTa63PHImQEE8SekL5nnpSY0Oaonpl2uBcX399jZ7Uv5EYFA8HLd4uvHgncvtXHgB/KHrSDIcEe7+xS7F3/cHE0QF7AqjwVh0YyBoSP8Uyqiczxg9hi+q2cF1TeCmwkATYz7RTkwgFyHZNPyVbeqPrTkR+VXhWSP4Ob6V+IXlZXk/75EDr91i4P6ebcyI1M8SuZPWY1kSpjIjzr73zuDDLHLUh9AUghpw6eyDVYFzECid/7udT2v7DmSp/NgH63tXs/oFKIZvkOr5rv5bsNGY0vEOrDXjwIDAQAB"
+}
