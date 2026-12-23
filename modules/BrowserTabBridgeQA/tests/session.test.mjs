@@ -3,7 +3,7 @@ import { QaSession, QA_URL } from '../extension/session.mjs';
 let pass=0; const check=(name,fn)=>{fn();console.log('PASS',name);pass++};
 const tab={id:7,windowId:3,url:QA_URL,active:true}; const session=()=>new QaSession(tab,'a'.repeat(32),1000);
 const msg=(op,seq)=>({op,seq,session:'a'.repeat(32)});
-check('only exact local fixture',()=>{for(const u of ['https://youtube.com','http://127.0.0.1:8765/other','http://127.0.0.1:8765/BrowserQA.html?x=1','file:///BrowserQA.html'])assert.throws(()=>new QaSession({...tab,url:u},'a'.repeat(32),1000))});
+check('only exact local fixture',()=>{for(const u of ['https://youtube.com','http://127.0.0.1:8766/other','http://127.0.0.1:8766/BrowserQA.html?x=1','file:///BrowserQA.html'])assert.throws(()=>new QaSession({...tab,url:u},'a'.repeat(32),1000))});
 check('must be selected active tab',()=>assert.throws(()=>new QaSession({...tab,active:false},'a'.repeat(32),1000)));
 check('single sequence observe click observe stop',()=>{let s=session();assert.equal(s.accept(msg('observe',1),tab,1001),true);assert.equal(s.complete(1,{ok:true,documentId:'doc-A',count:0}),true);assert.equal(s.accept(msg('click',2),tab,1002),true);assert.equal(s.complete(2,{ok:true,documentId:'doc-A',count:1}),true);assert.equal(s.accept(msg('observe',3),tab,1003),true);assert.equal(s.complete(3,{ok:true,documentId:'doc-A',count:1}),true);assert.equal(s.accept(msg('stop',4),tab,1004),true);assert.equal(s.active,false);assert.equal(s.accept(msg('click',5),tab,1005),false)});
 check('premature click denied',()=>{const s=session();assert.equal(s.accept(msg('click',1),tab,1001),false);assert.equal(s.active,false)});
