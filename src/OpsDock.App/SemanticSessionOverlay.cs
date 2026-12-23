@@ -536,7 +536,7 @@ internal sealed class SemanticSessionOverlay : Window
             frames.IsEnabled=!localVoice&&active;frames.IsChecked=!localVoice&&frameEnabled;
             frames.ToolTip=frameEnabled?T("Прекратить показ экрана","Stop screen sharing"):T("Показать экран ИИ","Share screen with AI");
             AutomationProperties.SetName(frames,(string)frames.ToolTip);
-            copy.Visibility=localVoice?Visibility.Collapsed:Visibility.Visible;
+            copy.Visibility=localVoice||!FirstRunSetupPolicy.ShowLocalMcpControls(ConsumerBuild.Enabled)?Visibility.Collapsed:Visibility.Visible;
             EnsurePeak();
             meterSlot.Visibility=(localVoice&&active&&micEnabled)||(chatModeActive&&!peakOptOut)?Visibility.Visible:Visibility.Collapsed;
             meter.Visibility=(localVoice&&active&&micEnabled)||(chatModeActive&&peakRequested&&peakAvailable)?Visibility.Visible:Visibility.Collapsed;

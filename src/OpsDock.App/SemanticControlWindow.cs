@@ -245,9 +245,9 @@ internal sealed class SemanticControlWindow : Window
         launchSite.ToolTip=T("Только выбранный сайт, только один запуск. Никаких окон или экрана.","Only the selected website, one launch. No window or screen access.");
         scopeCard.Children.Add(launchSite);
         browserSetup.Content=T("Настроить расширение браузера","Set up browser extension"); AutomationProperties.SetAutomationId(browserSetup,"SemanticBrowserSetup"); browserSetup.ToolTip=T("Однократная установка: в браузере открой страницу расширений, включи режим разработчика и загрузи эту папку.","One-time setup: open browser extensions, enable developer mode and load this folder."); browserSetup.Click+=(_,_)=>{
-            if(!BrowserConsumerRegistration.OpenExtensionFolder()){status.Text=T("Не удалось подготовить расширение.","Could not prepare the extension.");return;}
-            try{System.Windows.Clipboard.SetText(BrowserConsumerRegistration.ExtensionDirectory);status.Text=T("Путь скопирован. В браузере включи режим разработчика, выбери загрузку распакованного расширения, вставь путь и разреши сайт.","Path copied. In the browser, enable developer mode, load unpacked, paste the path and grant the site.");}
-            catch(Exception){status.Text=T("Загрузи открытую папку как расширение и разреши нужный сайт.","Load the opened folder as an extension and grant the site.");}
+            if(!BrowserConsumerRegistration.OpenExtensionSetup(out bool pageOpened)){status.Text=T("Не удалось подготовить расширение.","Could not prepare the extension.");return;}
+            try{System.Windows.Clipboard.SetText(BrowserConsumerRegistration.ExtensionDirectory);status.Text=pageOpened?T("Страница расширений открывается. Включи режим разработчика, нажми «Загрузить распакованное», вставь путь и разреши сайт.","Opening extensions. Enable developer mode, choose Load unpacked, paste the path and grant the site."):T("Путь скопирован. Открой меню расширений своего браузера, включи режим разработчика и загрузи распакованную папку.","Path copied. Open your browser extensions, enable developer mode and load the unpacked folder.");}
+            catch(Exception){status.Text=T("Открой папку расширения вручную: ","Open the extension folder manually: ")+BrowserConsumerRegistration.ExtensionDirectory;}
         }; scopeCard.Children.Add(browserSetup);
         appPicker=new AppLaunchPicker(appCatalog,PrepareAppAsync,()=>Revoke(T("Разрешение запуска приложения отозвано.","App launch permission revoked."))){Visibility=Visibility.Collapsed};
         scopeCard.Children.Add(appPicker);
@@ -270,11 +270,12 @@ internal sealed class SemanticControlWindow : Window
         scopeCard.Children.Add(start);scopeCard.Children.Add(arm);
         scopeCard.Children.Add(Row(refresh,stop));
         var connection = new W.StackPanel();
-        connection.Children.Add(Heading(T("Подключение","Connection")));
+        connection.Children.Add(Heading(FirstRunSetupPolicy.ShowLocalMcpControls(ConsumerBuild.Enabled)?T("Подключение","Connection"):T("Подключение ChatGPT Web","ChatGPT Web connection")));
         connectionChoice.ItemsSource=new[]{T("ChatGPT Web","ChatGPT Web"),T("Codex / локальный MCP","Codex / local MCP")};
         connectionChoice.SelectedIndex=0;
         AutomationProperties.SetAutomationId(connectionChoice,"SemanticConnectionChoice");
         AutomationProperties.SetName(connectionChoice,T("Инструкция подключения","Connection instructions"));
+        connectionChoice.Visibility=FirstRunSetupPolicy.ShowLocalMcpControls(ConsumerBuild.Enabled)?Visibility.Visible:Visibility.Collapsed;
         connection.Children.Add(connectionChoice);
         var webConnection=new W.StackPanel();
         var codexConnection=new W.StackPanel{Visibility=Visibility.Collapsed};
@@ -1063,6 +1064,8 @@ internal sealed class SemanticControlWindow : Window
         }
         VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
+        if(ConsumerBuild.Enabled&&connectionChoice.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Consumer mode exposes a developer transport selector.");
         if(!UseWebConnection||connectionChoice.SelectedIndex!=0)
             throw new InvalidOperationException("Web transport must be the initial choice.");
         var savedBinding=webDevice;

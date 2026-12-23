@@ -1,0 +1,13 @@
+# V17 — Web-only consumer onboarding (QA candidate)
+
+V16 live Free browser test accepted at 20:06 MSK, including inactive target tab, one Add and verified 0→1 with Stop. No change to browser session protocol, selected-tab scope or backend authorization.
+
+- Consumer UI: ChatGPT Web and local control only; local MCP selector and overlay copy hidden in consumer builds. Dev build behavior and local server preserved in docs/DEVELOPER-LOCAL-MCP.md.
+- Welcome explains computer binding, adding Web MCP, optional one-time browser extension and session preparation. A button opens the recognized default Chromium-family browser extensions page and copies extension directory. Registered/running known-browser executable, fixed internal URL; if unsupported or unavailable, opens extension folder and provides manual instructions. No automatic broad permission, extension installation or session activation. Existing site grant remains applicable.
+- Root guide updated, welcome body scrollable, prior V16 separate package untouched.
+
+## Checks
+- Linux .NET 10.0.404 Windows-target WPF cross-build succeeded (0 warnings, 0 errors), OpsDockConsumer + OpsDockConsumerValidation + OpsDockModernCapture true.
+- ConsumerWebSetupChecks: 4 setup policies and 8 browser URL/default mapping checks pass; red before new behavior. Node BrowserConsumerAdapter 13/13 pass, unchanged.
+- Windows PC unavailable (environment status offline); native UI screenshots, actual browser-opening behavior, full Windows xUnit, self-contained packaging and actual Free live acceptance not run for V17. On reconnect, sync this branch into a separate source folder, preserve V16, run intro QA and test the extension CTA on Windows with actual browser, then publish separate package and notify tester.
+- V16 local 127.0.0.1 fixture cleanup pending connectivity; its 30-minute self-timeout is expected, check exact process/port before stopping. Obsidian remote note updated; local vault sync pending.

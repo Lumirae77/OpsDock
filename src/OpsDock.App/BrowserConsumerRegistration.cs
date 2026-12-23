@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
+using OpsDock.App.Services;
 namespace OpsDock.Browser;
 public static class BrowserConsumerRegistration
 {
@@ -38,9 +39,44 @@ public static class BrowserConsumerRegistration
             return true;
         }catch{return false;}
     }
-    public static bool OpenExtensionFolder()
+    public static bool OpenExtensionSetup(out bool browserPageOpened)
     {
+        browserPageOpened=false;
         if(!Ensure(replaceOwn:true))return false;
+        browserPageOpened=TryOpenExtensionsPage();
+        if(browserPageOpened)return true;
         try{Process.Start(new ProcessStartInfo(ExtensionDirectory){UseShellExecute=true});return true;}catch{return false;}
+    }
+
+    private static bool TryOpenExtensionsPage()
+    {
+        try
+        {
+            using var choice=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice");
+            string? browser=BrowserExtensionPage.PreferredBrowser(choice?.GetValue("ProgId") as string);
+            if(browser is null)return false;
+            string exeName=browser+".exe";
+            string? url=BrowserExtensionPage.InternalUrl(exeName);
+            if(url is null)return false;
+            var paths=new List<string>();
+            foreach(var process in Process.GetProcessesByName(browser))
+            {
+                using(process){try{if(process.MainModule?.FileName is string path)paths.Add(path);}catch{}}
+            }
+            foreach(var hive in new[]{Registry.CurrentUser,Registry.LocalMachine})
+            {
+                using var registered=hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\"+exeName);
+                if(registered?.GetValue(null) is string path)paths.Add(path.Trim('"'));
+            }
+            foreach(string path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if(!Path.IsPathFullyQualified(path)||!File.Exists(path)||!string.Equals(Path.GetFileName(path),exeName,StringComparison.OrdinalIgnoreCase))continue;
+                var info=new ProcessStartInfo(path){UseShellExecute=false};
+                info.ArgumentList.Add(url);
+                try{using var launched=Process.Start(info);if(launched is not null)return true;}catch{}
+            }
+        }
+        catch{}
+        return false;
     }
 }

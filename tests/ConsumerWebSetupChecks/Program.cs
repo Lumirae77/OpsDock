@@ -1,0 +1,15 @@
+using OpsDock.App.Services;
+if (FirstRunSetupPolicy.ShowLocalMcpControls(true)) throw new Exception("Consumer build exposes local MCP setup");
+if (!FirstRunSetupPolicy.ShowLocalMcpControls(false)) throw new Exception("Developer build lost local MCP setup");
+if (!FirstRunSetupPolicy.ShouldShow([],false,false)) throw new Exception("Fresh Web onboarding hidden");
+if (FirstRunSetupPolicy.ShouldShow([],false,true)) throw new Exception("Linked user forced through welcome");
+Console.WriteLine("PASS 4 consumer/developer setup policies");
+if (BrowserExtensionPage.InternalUrl("thorium.exe")!="chrome://extensions/") throw new Exception("Thorium extensions URL");
+if (BrowserExtensionPage.InternalUrl("chrome.exe")!="chrome://extensions/") throw new Exception("Chrome extensions URL");
+if (BrowserExtensionPage.InternalUrl("msedge.exe")!="edge://extensions/") throw new Exception("Edge extensions URL");
+if (BrowserExtensionPage.InternalUrl("unknown.exe") is not null) throw new Exception("Unknown browser cannot be launched");
+if (BrowserExtensionPage.PreferredBrowser("ThoriumHTML")!="thorium") throw new Exception("Thorium default browser");
+if (BrowserExtensionPage.PreferredBrowser("MSEdgeHTM")!="msedge") throw new Exception("Edge default browser");
+if (BrowserExtensionPage.PreferredBrowser("FirefoxURL") is not null) throw new Exception("Unsupported browser default");
+if (BrowserExtensionPage.PreferredBrowser("ThoriumHTML.A1B2")!="thorium") throw new Exception("Registered per-install Thorium ProgID");
+Console.WriteLine("PASS 8 browser setup routing checks");

@@ -19,5 +19,6 @@ internal sealed class ConnectionDetailsState
 
 internal static class FirstRunSetupPolicy
 {
+    internal static bool ShowLocalMcpControls(bool consumerBuild)=>!consumerBuild;
     internal static bool ShouldShow(string[] args,bool seen,bool linked)=>args.Length==0&&!seen&&!linked;
 }
