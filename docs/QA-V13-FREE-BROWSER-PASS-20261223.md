@@ -1,0 +1,7 @@
+# V13 — real browser through the existing MCP: PASS
+
+2026-12-23. V13 browser QA was built from `6afc4b67e7099abd2a5cb3c7f15862e51b13fed8`; QA-only fixture port changed to 8766 at `a99b314e44638c66193dfe8fe5b635ea53f95186` because a separate service occupied 8765. App and helper unchanged. Windows package manifest 20/20: `C3186B1BAD58A2E65E9167364B8BBA589C82A36D867C82BD5B22E1E18EEFE283`.
+
+463 checks passed: 407 regression, 21 browser core/wire, 34 JS policy/DOM/worker, one real Windows pipe mutual-identity harness with simulated browser. Live Thorium + ChatGPT Free: local explicit QA tab binding, status/start/observe (button and count 0), one `invoke` `dispatched_unverified`, repeat observation count 1, Stop `stopped`. Backend six jobs delivered, lease revoked, active leases zero. Local trace: peer_connected, web_armed, active, observed_zero, invoke_dispatched, observed_one, stopped. Original failed/idle session excluded by user; separate final success verified. Temporary QA registration/server removed, ordinary browser untouched.
+
+This confirms the same MCP reaches one selected synthetic browser tab without physical mouse, not universal site/app control. V12 verified synthetic window route preserved. Next: consumer onboarding and automatic browser extension connection without per-session toolbar click; browser permission must be granted legitimately at first setup, then tab selection in OpsDock. After browser acceptance proceed to standard and custom-drawn desktop applications using the findings from seven pinned public competitor sources.
