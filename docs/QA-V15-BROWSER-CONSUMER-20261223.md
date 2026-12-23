@@ -9,3 +9,6 @@
 - WPF consumer candidate adds a local browser tab picker and one-time extension setup, reusing existing semantic MCP and local arm/start. General extension permissions are optional and requested through browser UI. The real ChatGPT Web consumer end-to-end test remains pending; no claim of general site/app support yet.
 
 Next: manual one-time extension installation and site grant, then real ChatGPT Web acceptance on a synthetic test tab, browser scroll/navigation improvements, and ordinary desktop applications.
+
+## Regression
+Original full solution run passed 244 tests and failed one pre-existing shared UI translation coverage assertion (`Local control`). Added 26 real translation rows (pre-existing missing labels plus new browser UI). Re-ran the complete OpsDock.App.Tests suite: 166/166 passed; other solution suites previously passed 79/79 (total 245 passing across the reruns). Candidate republished after the correction.
