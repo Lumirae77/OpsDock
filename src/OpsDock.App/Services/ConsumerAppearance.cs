@@ -122,11 +122,15 @@ internal sealed record ConsumerAppearance(string Language, string Theme, string 
         // Keep the glass card opaque enough for normal text contrast. The
         // seasonal accent remains most vivid on the primary action and edge.
         var glass=new System.Windows.Media.LinearGradientBrush {StartPoint=new System.Windows.Point(0,0),EndPoint=new System.Windows.Point(1,1)};
-        var glassStart=light?System.Windows.Media.Color.FromArgb(245,255,255,255):System.Windows.Media.Color.FromArgb(246,start.R,start.G,start.B);
-        var glassEnd=light?System.Windows.Media.Color.FromArgb(242,245,248,249):System.Windows.Media.Color.FromArgb(250,end.R,end.G,end.B);
+        var glassStart=light?System.Windows.Media.Color.FromArgb(215,255,255,255):System.Windows.Media.Color.FromArgb(222,start.R,start.G,start.B);
+        var glassEnd=light?System.Windows.Media.Color.FromArgb(216,245,248,249):System.Windows.Media.Color.FromArgb(235,end.R,end.G,end.B);
         glass.GradientStops.Add(new(glassStart,0)); glass.GradientStops.Add(new(glassEnd,1)); glass.Freeze();
         app.Resources["ConsumerGlassBrush"]=glass;
-        app.Resources["ConsumerEdgeBrush"]=Solid(light?(byte)160:(byte)205);
+        var edge=new System.Windows.Media.LinearGradientBrush {StartPoint=new System.Windows.Point(.12,0),EndPoint=new System.Windows.Point(.9,1)};
+        edge.GradientStops.Add(new(System.Windows.Media.Color.FromArgb(light?(byte)225:(byte)145,255,255,255),0));
+        edge.GradientStops.Add(new(System.Windows.Media.Color.FromArgb(light?(byte)48:(byte)25,color.R,color.G,color.B),.50));
+        edge.GradientStops.Add(new(System.Windows.Media.Color.FromArgb(light?(byte)105:(byte)90,color.R,color.G,color.B),1));
+        edge.Freeze();app.Resources["ConsumerEdgeBrush"]=edge;
         SetHeroGlass(app);
     }
 
@@ -152,8 +156,8 @@ internal sealed record ConsumerAppearance(string Language, string Theme, string 
             foreach(var (a,offset) in stops) brush.GradientStops.Add(new(System.Windows.Media.Color.FromArgb(a,255,255,255),offset));
             brush.Freeze();return brush;
         }
-        app.Resources["ConsumerHeroRimBrush"]=Reflect((light?(byte)245:(byte)148,0),((byte)22,.42),((byte)8,.64),(light?(byte)115:(byte)84,1));
-        app.Resources["ConsumerHeroSheenBrush"]=Reflect((light?(byte)73:(byte)30,0),((byte)10,.24),((byte)0,.43),((byte)0,1));
+        app.Resources["ConsumerHeroRimBrush"]=Reflect((light?(byte)178:(byte)108,0),((byte)8,.44),((byte)3,.70),(light?(byte)63:(byte)45,1));
+        app.Resources["ConsumerHeroSheenBrush"]=Reflect((light?(byte)54:(byte)28,0),((byte)13,.19),((byte)0,.48),((byte)0,1));
     }
 
     internal static string Tr(string ru, string en) => ConsumerLocale.Translate(CurrentLanguage, ru, en);

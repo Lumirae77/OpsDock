@@ -78,12 +78,26 @@ public sealed class ThemeManager(WindowsThemeProvider windowsThemeProvider)
                 light ? "#FFFDF9" : "#10131C", light ? "#E3E9F0" : "#151B27", light ? "#F3EEEA" : "#0C1119");
             application.Resources["ConsumerSceneLightBrush"] = SceneLight(accent, light, !SystemParameters.HighContrast);
             application.Resources["ConsumerLightWaves"] = light;
-            application.Resources["ConsumerGlassBrush"] = Gradient(
-                light ? "#CEFFFFFF" : "#E5222326", light ? "#AFF4F7FA" : "#EA151619",
-                light ? "#C4EEF1F5" : "#F5111215");
-            application.Resources["ConsumerEdgeBrush"] = Gradient(
-                light ? "#FFFFFFFF" : "#8CA5A7AB", light ? "#BFAFBDC9" : "#4D65676C",
-                light ? "#E2AEBDC9" : "#7C76797E");
+            // Optical hierarchy: a restrained diagonal specular rim, a tinted
+            // translucent panel, and higher-opacity material under menus/text.
+            // Static frozen brushes avoid per-control blur or scene capture.
+            bool glassEnabled = !SystemParameters.HighContrast;
+            application.Resources["ConsumerGlassBrush"] = glassEnabled ? Gradient(
+                light ? "#D5FFFFFF" : "#D32A2E35", light ? "#BCF5F8FC" : "#CF191C23",
+                light ? "#D2EDF2F6" : "#E012151A") : application.Resources["PanelBackgroundBrush"];
+            application.Resources["ConsumerEdgeBrush"] = glassEnabled ? Gradient(
+                light ? "#D9FFFFFF" : "#88F2F5FF", light ? "#598A9BAE" : "#276F8196",
+                light ? "#84B0BEC9" : "#557A8593") : application.Resources["BorderBrush"];
+            application.Resources["ConsumerControlRimBrush"] = glassEnabled ? Gradient(
+                light ? "#CDFFFFFF" : "#63F5FAFF", light ? "#00FFFFFF" : "#00FFFFFF",
+                light ? "#1F8498B2" : "#245D6E84") : CreateBrush(MediaColors.Transparent);
+            application.Resources["ConsumerPopupGlassBrush"] = glassEnabled ? Gradient(
+                light ? "#FCFFFFFF" : "#FC292D35", light ? "#FAF9FBFC" : "#FC20242B",
+                light ? "#FCEDF1F5" : "#FC1A1D23") : application.Resources["PanelBackgroundBrush"];
+            if (glassEnabled)
+                application.Resources["ControlBackgroundBrush"] = Gradient(
+                    light ? "#F7FFFFFF" : "#E52A2D35", light ? "#EBF6F9FC" : "#E51E2128",
+                    light ? "#F5EDF2F6" : "#F11A1D23");
             application.Resources["ConsumerHaloBrush"] = Halo(light ? MediaColor.FromRgb(178,177,170) :
                 MediaColor.FromRgb(163,165,170), light ? (byte)43 : (byte)47);
             application.Resources["ConsumerSecondHaloBrush"] = Halo(light ? MediaColor.FromRgb(205,205,202) :

@@ -21,13 +21,14 @@ namespace OpsDock.App;
 // Scope selection and arming happen here, never in MCP.
 internal sealed class SemanticControlWindow : Window
 {
-    private sealed class Share(SemanticScopeBackend scope,bool localVoice,bool active,bool visual=false,bool coordinate=false)
+    private sealed class Share(SemanticScopeBackend scope,bool localVoice,bool active,bool visual=false,bool coordinate=false,bool hybrid=false)
     {
         internal readonly SemanticScopeBackend Scope = scope;
         internal readonly CancellationTokenSource Stop = new();
         internal readonly bool LocalVoice=localVoice;
         internal readonly bool Visual=visual;
         internal readonly bool CoordinateEnabled=coordinate;
+        internal readonly bool Hybrid=hybrid;
         internal BackgroundCoordinateBackend.Frame? CoordinateWitness;
         internal volatile bool Active=active;
         internal volatile bool FrameEnabled;
@@ -99,9 +100,9 @@ internal sealed class SemanticControlWindow : Window
     private string? SelectedLaunchUrl=>launchSite.SelectedIndex switch{0=>LaunchContract.Youtube,1=>LaunchContract.Yandex,_=>null};
     private string[] ScopeChoices(bool local)
     {
-        string[] choices=[local?T("Одно окно · элементы интерфейса","One window · UI controls"):
+        string[] choices=[!ShowAdvancedScopes?T("Одно окно","One window"):local?T("Одно окно · элементы интерфейса","One window · UI controls"):
             T("Одно окно · элементы интерфейса (без изображения)","One window · UI controls (no image)"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
-        if(local)return choices;
+        if(local||!ShowAdvancedScopes)return choices;
         string[] remote=ActiveWebOrigin is null?[..choices,T("Открыть сайт один раз","Open one website once")]:
             [..choices,T("Открыть сайт один раз","Open one website once"),T("Одно окно · только изображение","One window · view only"),T("Одно окно · изображение и клики","One window · image + actions")];
         if(AppModeAvailable)remote=[..remote,T("Открыть приложение один раз","Open one app once")];
@@ -138,8 +139,15 @@ internal sealed class SemanticControlWindow : Window
     private readonly Uri? webOrigin=ReadWebOrigin();
     private PersistentDeviceBinding? webDevice;
     private CancellationTokenSource? linkStop;
-    private W.Button? linkDevice, unlinkDevice;
+    private W.Button? linkDevice, unlinkDevice, setupWizardButton;
     private W.TextBlock? deviceStatus;
+    private Task ShowConsumerSetupAsync(Uri relay)
+    {
+        if(SessionExists||closed||!UseWebConnection||webOrigin!=relay||linkStop is not null)return Task.CompletedTask;
+        ConsumerWelcome.ShowSetup(this);ReadDevice();
+        if(webDevice is { } binding&&PersistentDeviceClient.Valid(binding,relay))webDetailsState.MarkLinkSucceeded();
+        UpdateButtons();return Task.CompletedTask;
+    }
     private void ReadDevice()
     {
         if(webOrigin is null)return;
@@ -163,7 +171,7 @@ internal sealed class SemanticControlWindow : Window
         }
         catch(Exception){return false;}
     }
-    private static Uri? ReadWebOrigin()
+    internal static Uri? ReadWebOrigin()
     {
         try
         {
@@ -186,7 +194,8 @@ internal sealed class SemanticControlWindow : Window
     private SemanticPointerMarker? marker;
     private (int X,int Y)? lastMarkerPoint;
     private SemanticSessionOverlay? overlay;
-    private bool hiddenForOverlay,fixtureQaRunning;
+    private bool fixtureQaRunning;
+    private bool ShowAdvancedScopes=>ConsumerScopePolicy.ShowAdvanced(ConsumerBuild.Enabled,fixtureQaRunning);
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
     private string Mode => BrowserQaEnabled&&Equals(scopeMode.SelectedItem,BrowserQaLabel)?"browser-qa":scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", 5 => ActiveWebOrigin is null ? "app-launch" : "visual", 6 => "coordinate", 7 => "app-launch", _ => "window" };
@@ -225,7 +234,7 @@ internal sealed class SemanticControlWindow : Window
             T("ИИ управляет выбранными окнами. Показ экрана доступен отдельно в ChatGPT.", "AI controls your selection. Screen sharing is optional in ChatGPT."), "\uE7F4"));
         var scopeCard = new W.StackPanel();
         scopeCard.Children.Add(Heading(T("Какими окнами можно управлять?", "Which windows can AI control?")));
-        assistantMode.ItemsSource=new[]{T("ChatGPT","ChatGPT"),T("Локальный OpsDock · голос","Local OpsDock · voice")};
+        assistantMode.ItemsSource=new[]{T("ChatGPT","ChatGPT"),T("Локальный OpsDock","Local OpsDock")};
         assistantMode.SelectedIndex=localVoice?1:0;
         AutomationProperties.SetAutomationId(assistantMode,"SemanticAssistantMode");
         assistantMode.Margin=new(0,0,0,10); body.Children.Add(assistantMode);
@@ -315,8 +324,9 @@ internal sealed class SemanticControlWindow : Window
         setupHint.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webDetailBody.Children.Add(setupHint);
         if(webOrigin is { } origin)
         {
-            var add=Button(T("Скопировать MCP и открыть ChatGPT","Copy MCP address and open ChatGPT"),"SemanticCopyWebAddress",()=>
+            var add=Button(ConsumerBuild.Enabled?T("Мастер подключения","Connection setup"):T("Скопировать MCP и открыть ChatGPT","Copy MCP address and open ChatGPT"),"SemanticCopyWebAddress",()=>
             {
+                if(ConsumerBuild.Enabled)return ShowConsumerSetupAsync(origin);
                 var address=new Uri(origin,"/mcp").AbsoluteUri;
                 try
                 {
@@ -331,17 +341,23 @@ internal sealed class SemanticControlWindow : Window
             ReadDevice();
             deviceStatus=new W.TextBlock{FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,5,0,2)};
             deviceStatus.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");webConnection.Children.Add(deviceStatus);
-            linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>LinkWebDeviceAsync(origin));
+            linkDevice=Button(T("Привязать этот компьютер","Link this computer"),"SemanticLinkDevice",()=>{
+#if OPSDOCK_CONSUMER_VALIDATION
+                if(qaLinkClient is not null)return LinkWebDeviceAsync(origin);
+#endif
+                if(ConsumerBuild.Enabled&&linkStop is null&&!(webDevice is { } binding&&PersistentDeviceClient.Valid(binding,origin)))return ShowConsumerSetupAsync(origin);
+                return LinkWebDeviceAsync(origin);
+            });
             unlinkDevice=Button(T("Отвязать","Unlink"),"SemanticUnlinkDevice",()=>UnlinkWebDeviceAsync(origin));
             linkDevice.Margin=new Thickness(0,4,8,4);
             unlinkDevice.Margin=new Thickness(0,4,8,4);unlinkDevice.MinHeight=30;unlinkDevice.Padding=new Thickness(8,4,8,4);
             // Direct actions stay beside the connection status; no extra settings panel.
             webBindingActions.Children.Add(linkDevice);webBindingActions.Children.Add(unlinkDevice);
             webDetailBody.Children.Add(webBindingActions);
-            var pluginHelp=new W.TextBlock{Text=T("Добавь OpsDock в плагины ChatGPT один раз, если ещё не добавил. Codex запускать не нужно.", "Add OpsDock to your ChatGPT plugins once, if you have not done so. No need to launch Codex."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
+            var pluginHelp=new W.TextBlock{Text=T("Настрой MCP, расширение и привязку в одном мастере.","Set up MCP, the extension and device linking in one setup window."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,5,0,4)};
             pluginHelp.SetResourceReference(W.TextBlock.ForegroundProperty,"SecondaryTextBrush");
             webDetailBody.Children.Add(pluginHelp);
-            webDetailBody.Children.Add(add);
+            setupWizardButton=add;webDetailBody.Children.Add(add);
         }
         webDetailBody.Children.Add(pairing);
         pairingCode.SetResourceReference(W.Control.BackgroundProperty,"ControlBackgroundBrush");
@@ -444,8 +460,8 @@ internal sealed class SemanticControlWindow : Window
             UpdateButtons();
         };
         kinds.SelectionChanged += (_, _) => { value.AcceptsReturn = kinds.SelectedItem is MultilineTextPolicy.Kind; value.MaxLength = value.AcceptsReturn ? MultilineTextPolicy.MaxUtf16 : 1024; value.Visibility = kinds.SelectedItem is "set_text" or MultilineTextPolicy.Kind ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && !hiddenForOverlay) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
-        IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists && !hiddenForOverlay) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
         Closed += (_, _) =>
         {
             closed = true; timer.Stop();linkStop?.Cancel();
@@ -739,7 +755,7 @@ internal sealed class SemanticControlWindow : Window
         finally
         {
             Revoke("QA finished.");
-            fixtureQaRunning=false;webDevice=previousBinding;connectionChoice.SelectedIndex=previousTransport;UpdateButtons();
+            fixtureQaRunning=false;webDevice=previousBinding;connectionChoice.SelectedIndex=previousTransport;ApplyMode();UpdateButtons();
             if(!fixture.HasExited)
             {
                 fixture.CloseMainWindow();
@@ -1051,9 +1067,16 @@ internal sealed class SemanticControlWindow : Window
                unlinkDevice.ToolTip is not string unlinkHint||string.IsNullOrWhiteSpace(unlinkHint)||
                arm.Visibility!=Visibility.Visible)
                 throw new InvalidOperationException("Linked web setup must show two compact binding actions and one main arm.");
-            if(!Equals(scopeMode.Items[0],T("Одно окно · элементы интерфейса (без изображения)","One window · UI controls (no image)"))||
+            if(ConsumerBuild.Enabled)
+            {
+                if(scopeMode.Items.Count!=4||!Equals(scopeMode.Items[0],T("Одно окно","One window"))||
+                   !Equals(scopeMode.Items[1],T("Несколько окон","Multiple windows"))||!Equals(scopeMode.Items[2],T("Монитор","Monitor"))||
+                   !Equals(scopeMode.Items[3],T("Весь рабочий стол","Entire desktop")))
+                    throw new InvalidOperationException("Consumer scope menu must contain exactly four scopes.");
+            }
+            else if(!Equals(scopeMode.Items[0],T("Одно окно · элементы интерфейса (без изображения)","One window · UI controls (no image)"))||
                !Equals(scopeMode.Items[6],T("Одно окно · изображение и клики","One window · image + actions")))
-                throw new InvalidOperationException("Semantic and visual coordinate scopes must have distinct labels.");
+                throw new InvalidOperationException("Developer diagnostics scope labels changed.");
             RefreshDeviceUi(true);
             if(linkDevice.IsEnabled||unlinkDevice.IsEnabled)
                 throw new InvalidOperationException("Binding actions must remain disabled while a session exists.");
@@ -1075,7 +1098,7 @@ internal sealed class SemanticControlWindow : Window
             connectionChoice.SelectedIndex=1;
             bool helperConnected=connectionHost?.LocalHelperConnected==true;
             if(UseWebConnection||ActiveWebOrigin is not null||scopeSurface.Visibility!=(helperConnected?Visibility.Visible:Visibility.Collapsed)||
-               scopeMode.SelectedIndex!=0||scopeMode.Items.Count!=6||Mode!="window"||SessionExists||!helperConnected&&start.IsEnabled)
+               scopeMode.SelectedIndex!=0||scopeMode.Items.Count!=(ConsumerBuild.Enabled?4:6)||Mode!="window"||SessionExists||!helperConnected&&start.IsEnabled)
                 throw new InvalidOperationException("Local MCP scope must wait for actual matching helper health, without web binding or implicit grant.");
         }
         finally{connectionChoice.SelectedIndex=0;webDevice=savedBinding;UpdateButtons();}
@@ -1210,7 +1233,7 @@ internal sealed class SemanticControlWindow : Window
             "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
             "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
             "desktop"=>T("Доступ ко всем подключённым мониторам. При отдельном показе кадры содержат всё видимое.","Access to all connected monitors. Separately enabled frames contain all visible content."),
-            _=>ActiveWebOrigin is not null?T("Управление элементами выбранного окна. Для скриншотов и кликов по изображению выбери режим «Одно окно · изображение и клики».","Control UI elements in the selected window. For screenshots and pixel actions, choose “One window · image + actions”."):
+            _=>ActiveWebOrigin is not null?T("OpsDock использует элементы интерфейса и кадры выбранного окна по запросу. В браузере можно выбрать вкладку.","OpsDock uses UI controls and frames of the selected window on request. For browsers, choose a tab."):
                 T("Доступ только к выбранному окну. Поддерживаемые действия выполняются без отдельного подтверждения.","Only the selected window; supported actions need no separate confirmation.")
         };
         if(LocalMode)
@@ -1316,6 +1339,7 @@ internal sealed class SemanticControlWindow : Window
         if(connectionTitle is not null)connectionTitle.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
         if(deviceStatus is not null)deviceStatus.Text=linked?T("Компьютер подключён","Computer connected"):T("Компьютер не подключён","Computer not connected");
         if(setupHint is not null)setupHint.Visibility=linked?Visibility.Collapsed:Visibility.Visible;
+        if(setupWizardButton is not null)setupWizardButton.Visibility=ConsumerBuild.Enabled&&!linked?Visibility.Collapsed:Visibility.Visible;
         // Use a large connect action only for first setup. The small pair of
         // management buttons stays in the same row and never jumps on refresh.
         if(bindingActionsCompact!=linked)
@@ -1374,8 +1398,17 @@ internal sealed class SemanticControlWindow : Window
         var screens=Mode=="monitor" && monitors.SelectedItem is SemanticMonitor one ? new[]{one} :
             Mode=="desktop" ? availableMonitors.ToArray() : [];
         var scope=new SemanticScopeBackend(visual?"window":Mode,targets,screens);
-        var s=new Share(scope,LocalMode,!remoteArm,visual,coordinate);
-        if (!s.Scope.IsCurrent()) { s.Stop.Dispose(); status.Text=T("Область изменилась. Обнови список.","Scope changed. Refresh sources."); return; }
+        if (!scope.IsCurrent()) { status.Text=T("Область изменилась. Обнови список.","Scope changed. Refresh sources."); return; }
+        var route=ConsumerScopePolicy.Choose(ConsumerBuild.Enabled,fixtureQaRunning,Mode,LocalMode,remoteArm,ActiveWebOrigin is not null,BrowserQaEnabled,
+            targets.Length==1?SelectedProcessName(targets[0]):null);
+        if(route==ConsumerControlRoute.Browser&&ActiveWebOrigin is { } tabRelay)
+        {
+            _=StartBrowserQaAsync(tabRelay);
+            return;
+        }
+        bool hybrid=route==ConsumerControlRoute.Hybrid;
+        if(hybrid){visual=true;coordinate=true;}
+        var s=new Share(scope,LocalMode,!remoteArm,visual,coordinate,hybrid);
         if(visual){s.FrameEnabled=true;s.FrameLease=new();}
         connectionHost?.Advance();
         Volatile.Write(ref share,s);
@@ -1388,6 +1421,11 @@ internal sealed class SemanticControlWindow : Window
         if(s.LocalVoice) EnableLocalVoice(s);
         else if(ActiveWebOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
         UpdateButtons();
+    }
+
+    private static string? SelectedProcessName(SemanticWindowBackend.Target target)
+    {
+        try{using var process=Process.GetProcessById(target.Identity.Pid);return process.ProcessName;}catch{return null;}
     }
 
     private async Task<AppStatus> PrepareAppAsync(string catalogId,CancellationToken choiceStop)
@@ -1743,11 +1781,7 @@ internal sealed class SemanticControlWindow : Window
             enabled=>SetFrameEnabled(s,enabled),()=>ToggleRecording(s));
         UpdateOverlay();
         overlay.Show();
-        if(!fixtureQaRunning)
-        {
-            hiddenForOverlay=true;
-            Hide();
-        }
+        // The user keeps the control panel visible; the overlay is independent.
     }
 
     private void UpdateOverlay()
@@ -1767,7 +1801,7 @@ internal sealed class SemanticControlWindow : Window
     private void SetFrameEnabled(Share s,bool enabled)
     {
         if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested||!s.Active||s.LocalVoice)return;
-        if(s.Visual&&!enabled){Interlocked.Exchange(ref s.CoordinateWitness,null);Revoke(T("Показ окна остановлен; подготовь новый сеанс.","Window sharing stopped; prepare a new session."));return;}
+        if(s.Visual&&!s.Hybrid&&!enabled){Interlocked.Exchange(ref s.CoordinateWitness,null);Revoke(T("Показ окна остановлен; подготовь новый сеанс.","Window sharing stopped; prepare a new session."));return;}
         if(s.FrameEnabled==enabled)return;
         Interlocked.Exchange(ref s.CoordinateWitness,null);
         s.FrameEnabled=false;
@@ -1995,7 +2029,7 @@ internal sealed class SemanticControlWindow : Window
             if(!remote||s.LocalVoice)return SemanticPipeEndpoint.Error("remote_start_not_armed");
             Interlocked.Exchange(ref s.CoordinateWitness,null);if(s.Active)return new {ok=true,status="active"};
             s.Active=true;
-            status.Text=T("Удалённый сеанс включён. Показ экрана выключен.","Remote control active. Screen sharing off.");
+            status.Text=s.FrameEnabled?T("Управление включено. Кадры выбранного окна доступны по запросу.","Control active. Selected window frames available on request."):T("Удалённый сеанс включён. Показ экрана выключен.","Remote control active. Screen sharing off.");
             UpdateButtons();
             return new {ok=true,status="active"};
         }
@@ -2274,11 +2308,7 @@ internal sealed class SemanticControlWindow : Window
         controls.ItemsSource = null; pairing.Text = ""; value.Clear();
         status.Text = reason;
         if(overlay is { } current){overlay=null;current.CloseFromSession();}
-        if(hiddenForOverlay)
-        {
-            hiddenForOverlay=false;
-            if(!closed){Show();Activate();}
-        }
+        // Preparation never hides the panel; Stop must not steal focus.
         if (!closed) UpdateButtons();
     }
 }
@@ -2289,7 +2319,7 @@ internal sealed class SemanticPointerMarker : Window
 {
     private const int NoActivate = 0x08000000, Transparent = 0x20, ToolWindow = 0x80;
     private const uint NoActivatePos = 0x0010, NoSize = 0x0001, NoOwnerZOrder = 0x0200;
-    private const double MarkerWidth = 44, MarkerHeight = 48, Tip = 8;
+    private const double MarkerWidth = 29, MarkerHeight = 36, Tip = 5;
     private readonly DispatcherTimer expiry;
     private readonly DispatcherTimer glideTimer;
     private long started;
@@ -2371,12 +2401,12 @@ internal sealed class SemanticPointerMarker : Window
         }
     }
 
-    // Render-only sharp cursor. The exact physical tip is still (Tip,Tip).
+    // Translucent render-only glass cursor. The exact physical tip is still (Tip,Tip).
     // No glow ring, hit-test target, additional windows or backdrop blur.
     private sealed class PointerArtwork : FrameworkElement
     {
         private static readonly Geometry Silhouette = Geometry.Parse(
-            "M 8,8 L 31,24 L 19.8,24 L 25.8,37 L 21.8,39 L 15.8,26 L 8,33 Z");
+            "M 5,5 C 5.35,5 5.65,5.17 5.95,5.4 L 21.3,17.1 Q 22.4,18 21.8,19.1 Q 21.5,19.65 20.25,19.65 L 13.95,19.4 L 18.1,26.8 Q 18.55,27.7 17.65,28.25 L 16.65,28.8 Q 15.75,29.3 15.18,28.4 L 11.25,21.2 L 7.3,25.9 Q 6.35,26.95 5.5,26.2 Q 5,25.8 5,24.75 Z");
         private static readonly DependencyProperty LightThemeProperty=DependencyProperty.Register(
             "LightTheme",typeof(bool),typeof(PointerArtwork),
             new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
@@ -2394,31 +2424,35 @@ internal sealed class SemanticPointerMarker : Window
             base.OnRender(dc);
             bool high=SystemParameters.HighContrast;
             System.Windows.Media.Pen Outline(System.Windows.Media.Brush brush,double width)=>
-                new(brush,width){LineJoin=PenLineJoin.Miter,MiterLimit=2.5};
+                new(brush,width){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
             if(high)
             {
                 dc.DrawGeometry(System.Windows.SystemColors.HighlightBrush,
-                    Outline(System.Windows.SystemColors.WindowTextBrush,3.8),Silhouette);
-                dc.DrawGeometry(null,Outline(System.Windows.SystemColors.WindowBrush,1.8),Silhouette);
+                    Outline(System.Windows.SystemColors.WindowTextBrush,2.2),Silhouette);
+                dc.DrawGeometry(null,Outline(System.Windows.SystemColors.WindowBrush,1.0),Silhouette);
                 return;
             }
 
             // Neutral, restrained cursor independent of seasonal/accent colors.
             bool light=GetValue(LightThemeProperty) is true;
-            var fill=new SolidColorBrush(light?System.Windows.Media.Colors.White:System.Windows.Media.Color.FromRgb(52,55,60));
-            var edge=new SolidColorBrush(light?System.Windows.Media.Color.FromRgb(41,45,50):System.Windows.Media.Color.FromRgb(241,244,247));
-            var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(38,0,0,0));
-            dc.PushTransform(new TranslateTransform(.7,1.2));
-            dc.DrawGeometry(shadow,Outline(shadow,1.8),Silhouette);
+            var fill=new LinearGradientBrush(light?System.Windows.Media.Color.FromArgb(238,255,255,255):System.Windows.Media.Color.FromArgb(230,81,85,91),light?System.Windows.Media.Color.FromArgb(210,233,238,244):System.Windows.Media.Color.FromArgb(218,40,44,50),new System.Windows.Point(.1,0),new System.Windows.Point(.9,1));
+            var edge=new SolidColorBrush(light?System.Windows.Media.Color.FromArgb(115,45,50,59):System.Windows.Media.Color.FromArgb(108,235,241,249));
+            var shadow=new SolidColorBrush(System.Windows.Media.Color.FromArgb(35,0,0,0));
+            dc.PushTransform(new TranslateTransform(.45,.7));
+            dc.DrawGeometry(shadow,Outline(shadow,1),Silhouette);
             dc.Pop();
-            dc.DrawGeometry(fill,Outline(edge,1.25),Silhouette);
+            dc.DrawGeometry(fill,Outline(edge,.65),Silhouette);
+            dc.PushClip(Silhouette);
+            dc.DrawGeometry(null,Outline(new SolidColorBrush(System.Windows.Media.Color.FromArgb(light?(byte)180:(byte)110,255,255,255)),.65),Geometry.Parse("M 6.3,7.3 Q 10,10 18.8,16.9"));
+            dc.Pop();
         }
 #if OPSDOCK_CONSUMER_VALIDATION
         internal static void VerifyGeometry()
         {
             if(Silhouette.Bounds.Left!=Tip||Silhouette.Bounds.Top!=Tip||
                 Silhouette.Bounds.Right>MarkerWidth-5||Silhouette.Bounds.Bottom>MarkerHeight-5||
-                !Silhouette.FillContains(new System.Windows.Point(15,18)))
+                Silhouette.Bounds.Width>18.5||Silhouette.Bounds.Height>25||
+                !Silhouette.FillContains(new System.Windows.Point(10,13)))
                 throw new InvalidOperationException("Pointer geometry or physical anchor changed.");
         }
 #endif

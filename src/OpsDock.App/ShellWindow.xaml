@@ -174,9 +174,12 @@
           <Setter Property="Padding" Value="17,12"/>
           <Setter Property="FontWeight" Value="SemiBold"/>
           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-            <Border x:Name="ActionSurface" CornerRadius="15" Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            <Border x:Name="ActionSurface" CornerRadius="22" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+              <Grid>
+                <Border Margin=".7" CornerRadius="21" BorderThickness="1" BorderBrush="{DynamicResource ConsumerControlRimBrush}" IsHitTestVisible="False"/>
+                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+              </Grid>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -191,15 +194,18 @@
         </Style>
 
 <Style x:Key="ConsumerMenu" TargetType="ContextMenu">
-          <Setter Property="Background" Value="{DynamicResource ConsumerGlassBrush}"/>
+          <Setter Property="Background" Value="{DynamicResource ConsumerPopupGlassBrush}"/>
           <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
           <Setter Property="BorderBrush" Value="{DynamicResource ConsumerEdgeBrush}"/>
           <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
           <Setter Property="Padding" Value="6"/>
           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
             <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="1" CornerRadius="12" Padding="{TemplateBinding Padding}">
-              <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                    BorderThickness="1" CornerRadius="15">
+              <Grid>
+                <Border Margin=".7" CornerRadius="14" BorderThickness="1" BorderBrush="{DynamicResource ConsumerControlRimBrush}" IsHitTestVisible="False"/>
+                <StackPanel Margin="{TemplateBinding Padding}" IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+              </Grid>
             </Border>
           </ControlTemplate></Setter.Value></Setter>
         </Style>

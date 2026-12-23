@@ -30,7 +30,7 @@ public partial class App : System.Windows.Application
     private const string MutexName = @"Local\OpsDock.RC6.ScreenView";
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
-    private bool _allowShutdown;
+    private bool _allowShutdown, _consumerQuitPending;
     private bool _minimizeToTray = true;
     private ServiceProvider? _services;
     private ShellWindow? _shellWindow;
@@ -130,7 +130,7 @@ public partial class App : System.Windows.Application
                 Environment.GetEnvironmentVariable("OPSDOCK_DATA_HOME") is { Length: > 0 } appearanceTestHome &&
                 System.IO.Path.IsPathFullyQualified(appearanceTestHome))
             {
-                instanceName = MutexName + ".ConsumerAppearanceQA";
+                instanceName = MutexName + ".ConsumerAppearanceQA."+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(appearanceTestHome))))[..16];
                 if (e.Args is ["--verify-consumer-intro"]) _startupQaAgent = new StartupQaAgent();
             }
 #endif
@@ -576,12 +576,19 @@ public partial class App : System.Windows.Application
 
     internal void CloseConsumerApplication()
     {
-        RestoreWindow();
-        if (_shellWindow is not { } owner || owner.OwnedWindows.Count != 0) return;
-        if (ConsumerDialogs.Confirm(owner, ConsumerAppearance.Tr("Выйти из OpsDock?","Quit OpsDock?"),
-            ConsumerAppearance.Tr("Показ и подключение к ассистенту остановятся.",
-                "Screen sharing and the assistant connection will stop."),
-            ConsumerAppearance.Tr("Выйти","Quit"))) ConsumerMotion.ExitWindow(owner, ExitApplication);
+        if(_consumerQuitPending||_allowShutdown||_exitStarted)return;
+        _consumerQuitPending=true;
+        try
+        {
+            var visible=Windows.OfType<Window>().Where(w=>w.IsVisible&&w.WindowState!=WindowState.Minimized).ToArray();
+            Window? owner=visible.OfType<SemanticSessionOverlay>().FirstOrDefault();
+            owner??=visible.OfType<SemanticControlWindow>().FirstOrDefault();
+            if(owner is null&&_shellWindow is {IsVisible:true,WindowState:not WindowState.Minimized} shell)owner=shell;
+            if(ConsumerDialogs.Confirm(owner, ConsumerAppearance.Tr("Выйти из OpsDock?","Quit OpsDock?"),
+                ConsumerAppearance.Tr("Показ и подключение к ассистенту остановятся.","Screen sharing and the assistant connection will stop."),
+                ConsumerAppearance.Tr("Выйти","Quit"),topmost:true))ExitApplication();
+        }
+        finally{_consumerQuitPending=false;}
     }
 
     private void OnShellWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)

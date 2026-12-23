@@ -8,7 +8,7 @@ namespace OpsDock.App.Services;
 
 internal static class ConsumerDialogs
 {
-    internal static Window Create(Window owner, string title, FrameworkElement content, double width = 430)
+    internal static Window Create(Window? owner, string title, FrameworkElement content, double width = 430)
     {
         var inset = new Grid();
         var reflection = new Border { IsHitTestVisible = false };
@@ -19,10 +19,11 @@ internal static class ConsumerDialogs
         background.Children.Add(card);
         var window = new Window
         {
-            Owner = owner, Title = title, Width = width, MaxHeight = SystemParameters.WorkArea.Height*.88,
+            Title = title, Width = width, MaxHeight = SystemParameters.WorkArea.Height*.88,
             SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = background
+            WindowStartupLocation = owner is null?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = background
         };
+        if(owner is not null)window.Owner=owner;
         ApplySurface(window, background, card, reflection);
         return window;
     }
@@ -128,7 +129,10 @@ internal static class ConsumerDialogs
         return box;
     }
 
-    internal static bool Confirm(Window owner, string title, string message, string action, bool destructive = false)
+#if OPSDOCK_CONSUMER_VALIDATION
+    internal static Action<Window>? ConfirmOpenedForQa { get; set; }
+#endif
+    internal static bool Confirm(Window? owner, string title, string message, string action, bool destructive = false, bool topmost=false)
     {
         var body = new StackPanel();
         var heading = new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeights.SemiBold };
@@ -149,6 +153,8 @@ internal static class ConsumerDialogs
         System.Windows.Automation.AutomationProperties.SetAutomationId(accept,"ConsumerDialogAccept");
         row.Children.Add(cancel); row.Children.Add(accept); body.Children.Add(row);
         var dialog = Create(owner,title,body);
+        dialog.Topmost=topmost;
+        if(topmost&&owner is null){dialog.ShowInTaskbar=true;dialog.ShowActivated=true;}
         bool accepted = false;
         accept.Click += (_, _) =>
         {
@@ -157,6 +163,16 @@ internal static class ConsumerDialogs
             dialog.Close();
         };
         dialog.Loaded += (_, _) => cancel.Focus();
+#if OPSDOCK_CONSUMER_VALIDATION
+        if(ConfirmOpenedForQa is { } hook)
+        {
+            var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle)
+                {Interval=TimeSpan.FromMilliseconds(100)};
+            timer.Tick+=(_,_)=>{if(!dialog.IsVisible)return;timer.Stop();hook(dialog);};
+            dialog.Closed+=(_,_)=>timer.Stop();
+            timer.Start();
+        }
+#endif
         dialog.ShowDialog();
         return accepted;
     }

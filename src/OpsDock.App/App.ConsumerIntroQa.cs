@@ -12,6 +12,30 @@ namespace OpsDock.App;
 public partial class App
 {
     private StartupQaAgent? _startupQaAgent;
+    private Task VerifyTrayQuitForQaAsync(Window shell,Window? expectedOwner)
+    {
+        if(_trayMenu?.Items["TrayQuit"] is not System.Windows.Forms.ToolStripMenuItem quit)
+            throw new InvalidOperationException("Tray Quit action missing.");
+        string trace=Path.Combine(AppPaths.DataDirectory,"tray-qa-trace.txt");
+        void Trace(string message)=>File.AppendAllText(trace,message+"\n");
+        Trace("begin "+(expectedOwner?.GetType().Name??"standalone"));
+        bool shellWasVisible=shell.IsVisible,observed=false,valid=false;
+        ConsumerDialogs.ConfirmOpenedForQa=dialog=>{
+            try
+            {
+                observed=true;
+                valid=dialog.IsVisible&&dialog.Topmost&&ReferenceEquals(dialog.Owner,expectedOwner)&&shell.IsVisible==shellWasVisible;
+                Trace("visible callback valid="+valid);
+            }
+            finally{dialog.DialogResult=false;}
+        };
+        try{quit.PerformClick();}
+        finally{ConsumerDialogs.ConfirmOpenedForQa=null;}
+        Trace("returned observed="+observed);
+        if(!observed||!valid||_allowShutdown||shell.IsVisible!=shellWasVisible||(expectedOwner is not null&&!expectedOwner.IsVisible))
+            throw new InvalidOperationException("Tray Quit dialog/cancellation did not preserve the expected surface.");
+        return Task.CompletedTask;
+    }
 
     private async Task VerifyConsumerIntroAsync(ShellWindow window)
     {
@@ -29,6 +53,7 @@ public partial class App
         await Task.Delay(150);
         var panel = window.OwnedWindows.OfType<SemanticControlWindow>().Single();
         panel.VerifyScopeUiForQa();
+        await VerifyTrayQuitForQaAsync(window,panel);
         string fixtureResult="NOT RUN: set OPSDOCK_QA_FIXTURE_EXE to the synthetic fixture executable.";
         try
         {
@@ -36,6 +61,8 @@ public partial class App
                 fixtureResult=await panel.VerifyFixtureForQaAsync(fixture,Path.Combine(AppPaths.DataDirectory,"semantic-fixture-count.txt"));
         }
         finally { panel.Close(); }
+        window.Hide();
+        try{await VerifyTrayQuitForQaAsync(window,null);}finally{window.Show();}
         if(semantic.RenderTransform is not System.Windows.Media.ScaleTransform)
             throw new InvalidOperationException("The primary action has no layout-independent transform.");
         if (_startupQaAgent is not { Starts: 0, StatusReads: 0 }) throw new InvalidOperationException("Legacy startup was called.");
@@ -121,7 +148,7 @@ public partial class App
             double aa=Luminance(a),bb=Luminance(b);
             return (Math.Max(aa,bb)+.05)/(Math.Min(aa,bb)+.05);
         }
-        File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "intro-qa.txt"), "PASS standalone home -> themed 4-scope semantic panel; no implicit grant; 4 holiday artworks/palettes, motion stop/Off policy, light/dark, accent restore and March8 removed; primary transform; no legacy startup\n"+fixtureResult);
+        File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "intro-qa.txt"), "PASS tray Quit modal over visible panel and standalone with hidden shell; cancel preserved state; standalone home -> themed 4-scope semantic panel; no implicit grant; 4 holiday artworks/palettes, motion stop/Off policy, light/dark, accent restore and March8 removed; primary transform; no legacy startup\n"+fixtureResult);
     }
 
     private sealed class StartupQaAgent : IAgentController
