@@ -391,9 +391,27 @@ internal sealed class SemanticWindowBackend
                     if (value.Current.IsReadOnly || !IsTextSurface(element.Current.ControlType))
                         return "unsupported";
                     if (!Dispatch(() => value.SetValue(text!))) return "target_changed";
-                    // Only compare to the submitted text; never expose or log the value.
-                    verified = CheckTarget() && KnownNonPassword(element) &&
-                        string.Equals(value.Current.Value, text, StringComparison.Ordinal);
+                    // Never query ValuePattern.Current.Value: it has no length cap.
+                    // Read a bounded TextPattern range of the exact authorized element only.
+                    bool ReceiptCurrent()
+                    {
+                        if (!MatchesElement() || !CheckTarget()) return false;
+                        var currentRoot = AutomationElement.FromHandle(target.Identity.Handle);
+                        return currentRoot is not null && currentRoot.Current.ProcessId == target.Identity.Pid &&
+                            currentRoot.GetRuntimeId().AsSpan().SequenceEqual(expected.RootId);
+                    }
+                    verified = VerifyBoundedTextReceipt(text!, ReceiptCurrent, limit =>
+                    {
+                        if (Pattern<TextPattern>(element, TextPattern.Pattern) is not { } document) return null;
+                        var range = document.DocumentRange;
+                        var enclosing = range.GetEnclosingElement();
+                        if (enclosing is null || enclosing.Current.ProcessId != target.Identity.Pid ||
+                            !KnownNonPassword(enclosing) ||
+                            !enclosing.GetRuntimeId().AsSpan().SequenceEqual(expected.RuntimeId) ||
+                            !IsDescendantOfRoot(enclosing, expected.RootId, target.Identity.Pid, token) ||
+                            !ReceiptCurrent()) return null;
+                        return range.GetText(limit);
+                    });
                     break;
                 default:
                     return "unsupported";
@@ -403,8 +421,8 @@ internal sealed class SemanticWindowBackend
             // completed native dispatch is not a verified outcome unless a
             // pattern-specific readback actually established the effect.
             if (!CurrentAfterDispatch()) return "target_changed_after_dispatch";
-            if (GetForegroundWindow() != foreground) return "dispatched_focus_changed";
-            return verified ? "verified" : "dispatched_unverified";
+            return DispatchReceipt(kind, verified, foreground, GetForegroundWindow());
+
         }
         catch (Exception ex) when (IsProviderFailure(ex))
         {
@@ -568,6 +586,21 @@ internal sealed class SemanticWindowBackend
         return false;
     }
 
+    // Only the already submitted text is compared. The callback must bind the
+    // exact range to the authorized element, and never request an unbounded value.
+    internal static bool VerifyBoundedTextReceipt(string text, Func<bool> current, Func<int,string?> read)
+    {
+        if (!ValidText(text) || !current()) return false;
+        string? actual = read(text.Length + 2);
+        return current() && string.Equals(actual, text, StringComparison.Ordinal);
+    }
+
+    internal static string DispatchReceipt(string kind, bool verified, nint before, nint after)
+    {
+        if (after != before && !(kind == "set_text" && verified))
+            return "dispatched_focus_changed";
+        return verified ? "verified" : "dispatched_unverified";
+    }
     private static bool ValidText(string? text)
     {
         if (text is null || text.Length is < 1 or > 1024) return false;

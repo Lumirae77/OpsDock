@@ -18,6 +18,8 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
             "text":{"type":"string","minLength":1,"maxLength":512,"description":"Brief plain-language update. Never include credentials, tokens, private contents or copied screen data."}},
           "required":["kind","text"],"additionalProperties":false}
         """);
+    private static readonly JsonElement OpenUrlSchema=Schema("""{"type":"object","properties":{"url":{"type":"string","enum":["https://www.youtube.com/","https://music.yandex.ru/"]}},"required":["url"],"additionalProperties":false}""");
+    private static bool ValidUrl(string? url)=>url is "https://www.youtube.com/" or "https://music.yandex.ru/";
     private static readonly JsonElement EmptySchema = Schema("""{"type":"object","properties":{},"additionalProperties":false}""");
     private static readonly JsonElement PointSchema = Schema("""
         {"type":"object","properties":{
@@ -40,6 +42,7 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
         new { name = "semantic_point", description = "Request a visual guide marker for a permitted current element reference, without clicking, moving the physical cursor or granting control.", inputSchema = PointSchema },
         new { name = "semantic_action", description = "Request one semantic action on a current element reference. OpsDock locally checks permissions, target identity and whether confirmation is required. No forced physical mouse or keyboard fallback.", inputSchema = ActionSchema },
         new { name = "semantic_report", description = "Display a brief non-executing message, question, clarification or planned action in the local OpsDock overlay. Only active sessions. Never include credentials, private copied data, secrets or invented results. This does not execute any operation.", inputSchema = ReportSchema },
+        new { name = "semantic_open_url", title = "Open locally approved website", annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = true }, description = "Open the exact locally selected website ONCE, only in an explicitly armed launch-only session after semantic_start. No windows, screenshots or shell commands. OS launch accepted does not prove page loaded. Never retry automatically.", inputSchema = OpenUrlSchema },
         new { name = "semantic_stop", description = "Request session revocation in OpsDock. Does not resume or repeat actions.", inputSchema = EmptySchema }
     ];
 
@@ -125,7 +128,7 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
                         protocolVersion = agreedVersion,
                         capabilities = new { tools = new { listChanged = false } },
                         serverInfo = new { name = "opsdock-semantic", version = "0.3.0" },
-                        instructions = "The connection identity is persistent but not a grant. Read semantic_status first. If app_offline, ask the user to start the matching profile. If the user requested control and a local ChatGPT MCP session is armed, call semantic_start; never broaden or authorize scope yourself. Report a brief non-secret planned action, observe again before each semantic_action; acknowledge real results only. Screen sharing is separately enabled locally. Stop revokes the session; never retry automatically."
+                        instructions = "For explicit computer actions only, read semantic_status first. Idle/offline: ask for local preparation. Start only an armed scope. For website launch use semantic_open_url once only with separate local launch grant and exact selected URL; no browser access granted; OS accepted is not loaded. For window actions use fresh refs and advertised actions. No scope expansion, shell or uncertain retry. Screen sharing needs separate local consent. Stop on request or completion."
                     });
                 }
 
@@ -199,12 +202,17 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
             "semantic_frame" => "frame",
             "semantic_point" => "point",
             "semantic_action" => "action",
-            "semantic_stop" => "stop",
+            "semantic_stop" => "stop", "semantic_open_url" => "open_url",
             _ => null
         };
         if (op is null) return false;
 
-        if (op == "point")
+        if(op=="open_url")
+        {
+            if(!hasArguments||!OnlyKeys(arguments,"url")||!StrictJson.TryString(arguments,"url",out string url)||!ValidUrl(url))return false;
+            request=new PipeRequest(op,Url:url);
+        }
+        else if (op == "point")
         {
             if (!hasArguments || !OnlyKeys(arguments, "ref") ||
                 !StrictJson.TryString(arguments, "ref", out string reference)) return false;
@@ -241,6 +249,8 @@ internal sealed class McpRelay(Func<PipeRequest, CancellationToken, Task<PipeRep
 
     internal static bool IsValidPipeRequest(PipeRequest request)
     {
+        if(request.Op=="open_url")return request.Reference is null&&request.Kind is null&&request.Text is null&&ValidUrl(request.Url);
+        if(request.Url is not null)return false;
         if (request.Op is "status" or "start" or "observe" or "stop" or "frame")
             return request.Reference is null && request.Kind is null && request.Text is null;
 

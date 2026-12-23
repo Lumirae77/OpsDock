@@ -55,5 +55,12 @@ try{
  yes(await complete(4,4,19,{ok:true,status:'stopped'})==='done','Stop completed');
  yes((await db.query("select has_function_privilege('authenticated','opsdock_private.device_arm_launch(text,bytea,text,bytea,bytea,text)','EXECUTE') as allowed")).rows[0].allowed===false,'authenticated cannot mint launch grant');
  yes((await db.query("select has_function_privilege('opsdock_backend','opsdock_private.device_arm_launch(text,bytea,text,bytea,bytea,text)','EXECUTE') as allowed")).rows[0].allowed===true,'restricted backend capability only');
- console.log(`${n} isolated launch queue checks passed`);
+ // Test rollback only after all launch jobs are stopped; ordinary device remains linked.
+ await db.exec(await fs.readFile(new URL('./prototype_rollback.sql',import.meta.url),'utf8'));
+ yes((await db.query('select count(*)::int as n from opsdock_private.device')).rows[0].n===1,'rollback preserves device binding');
+ yes((await db.query("select count(*)::int as n from information_schema.columns where table_schema='opsdock_private' and table_name='lease' and column_name='capability'")).rows[0].n===0,'rollback restores ordinary lease shape');
+ yes(await f('device_arm',[hex(1),h(1),hex(5),h(5),h(5)]),'ordinary arm works after rollback');
+ yes(await submit(5,20,{op:'observe'})==='queued'&&(await take(5,5)).job.request.op==='observe','ordinary observe works after rollback');
+ yes(await submit(5,21,{op:'open_url',url:Y})==='malformed','rollback cannot launch');
+ console.log(`${n} isolated launch queue plus rollback checks passed`);
 }finally{await db.close()}

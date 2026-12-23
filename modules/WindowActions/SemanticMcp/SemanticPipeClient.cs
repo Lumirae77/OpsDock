@@ -10,7 +10,8 @@ internal sealed record PipeRequest(
     [property: JsonPropertyName("op")] string Op,
     [property: JsonPropertyName("ref"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reference = null,
     [property: JsonPropertyName("kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
-    [property: JsonPropertyName("text"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null);
+    [property: JsonPropertyName("text"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null,
+    [property: JsonPropertyName("url"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url = null);
 
 internal sealed record PipeReply(string Text, bool IsError, IReadOnlyList<SemanticImage>? Images = null)
 {
@@ -71,7 +72,7 @@ internal sealed class SemanticPipeClient
         if (!McpRelay.IsValidPipeRequest(request)) return PipeReply.Failed("Invalid semantic request.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        deadline.CancelAfter(testTimeout ?? TimeSpan.FromSeconds(request.Op switch { "action" => 30, "observe" => 17, "frame" => 22, _ => 5 }));
+        deadline.CancelAfter(testTimeout ?? TimeSpan.FromSeconds(request.Op switch { "action" => 30, "observe" => 17, "frame" => 22, "open_url" => 15, _ => 5 }));
 
         // Always start a new current-user-only connection. No listening
         // socket, credential storage, remote host or automatic retry.

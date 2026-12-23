@@ -19,8 +19,8 @@ try {
         $manifest = @{
             '$schema' = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
             name = 'opsdock-semantic-local'
-            version = '0.3.0'
-            description = 'Reusable local OpsDock connection. Each control scope must be armed locally; optional screen sharing.'
+            version = '0.3.2'
+            description = 'Reusable local OpsDock connection with ordinary scoped controls and separately armed one-shot website launch.'
             extensions = @{'com.openai' = @{requires_local_executor = $true}}
         }
         $mcp = @{

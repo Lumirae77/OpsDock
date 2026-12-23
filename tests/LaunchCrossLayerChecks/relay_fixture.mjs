@@ -1,0 +1,21 @@
+import {PGlite} from '../../modules/WebRelay/pgqa/node_modules/@electric-sql/pglite/dist/index.js';
+import {generateKeyPair,SignJWT} from '../../modules/WebRelay/vercel/node_modules/jose/dist/webapi/index.js';
+import {makeHandler,configFromEnv} from '../../modules/WebRelay/vercel/server.mjs';
+import {randomBytes,createHash} from 'node:crypto';
+import fs from 'node:fs/promises';import readline from 'node:readline';
+const A='11111111-1111-4111-8111-111111111111',M='33333333-3333-4333-8333-333333333333',N='44444444-4444-4444-8444-444444444444',MS='55555555-5555-4555-8555-555555555555',NS='66666666-6666-4666-8666-666666666666';
+const db=new PGlite();await db.exec(`create role anon nologin;create role authenticated nologin;create role service_role nologin;create schema auth;create table auth.oauth_clients(id uuid primary key,deleted_at timestamptz);create table auth.sessions(id uuid primary key,user_id uuid not null,oauth_client_id uuid,not_after timestamptz);insert into auth.oauth_clients values('${M}',null),('${N}',null);insert into auth.sessions values('${MS}','${A}','${M}',null),('${NS}','${A}','${N}',null);`);
+await db.exec(await fs.readFile(new URL('../../modules/WebRelay/proposed_queue.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../modules/WindowActions/LaunchOnlyPrototype/DatabaseFixture/prototype_migration.sql',import.meta.url),'utf8'));
+await db.query('insert into opsdock_private.config(mcp_client,native_client) values($1,$2)',[M,N]);
+const f=async(name,args)=>(await db.query('select opsdock_private.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as value',args)).rows[0].value;
+const conf=configFromEnv({OPSDOCK_ORIGIN:'https://opsdock-example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',OPSDOCK_MCP_CLIENT:M,OPSDOCK_ENROLL_CLIENT:N,OPSDOCK_CODE_PEPPER:randomBytes(32).toString('hex'),OPSDOCK_JWT_ALG:'ES256',OPSDOCK_WEB_ENABLED:'true',OPSDOCK_LAUNCH_ONLY_ENABLED:'true'});
+const kp=await generateKeyPair('ES256'),mcp=await new SignJWT({client_id:M,role:'authenticated',session_id:MS}).setProtectedHeader({alg:'ES256',kid:'fixture'}).setIssuer(conf.issuer).setAudience(conf.mcp).setSubject(A).setIssuedAt().setExpirationTime('5m').sign(kp.privateKey);
+const deviceId=randomBytes(32).toString('hex'),deviceToken=randomBytes(32).toString('hex');
+await db.query("insert into opsdock_private.device(owner,device_id,enrollment_session,credential_hash,expires_at) values($1,$2,$3,$4,now()+interval '1 day')",[A,deviceId,NS,createHash('sha256').update(deviceToken).digest()]);
+const handler=makeHandler(conf,f,kp.publicKey);const write=x=>process.stdout.write(JSON.stringify(x)+'\n');
+// These synthetic credentials stay exclusively inside the child-process pipes. No actual provider access or logging.
+write({ready:true,origin:conf.origin,deviceId,deviceToken,mcp});
+const reader=readline.createInterface({input:process.stdin,crlfDelay:Infinity});const jobs=new Set();
+reader.on('line',line=>{let req;try{req=JSON.parse(line)}catch{return}const p=(async()=>{try{const r=await handler({method:'POST',path:req.path,body:req.body,token:req.token,source:'127.0.0.1',query:false});write({id:req.id,status:r.status,body:r.body})}catch{write({id:req.id,status:500,body:{error:'fixture_error'}})}})();jobs.add(p);p.finally(()=>jobs.delete(p));});
+await new Promise(r=>reader.on('close',r));await Promise.allSettled([...jobs]);await db.close();

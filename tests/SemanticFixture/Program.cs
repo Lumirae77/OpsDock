@@ -39,6 +39,11 @@ internal static class Program
         // Document control type used by modern multiline editors.
         var doc = new DocumentTextBox { Text = "", Height=34, AcceptsReturn=true };
         AutomationProperties.SetName(doc,"Synthetic writable document");
+        int writes=0;
+        doc.TextChanged+=(_,_)=>{
+            if(!string.IsNullOrWhiteSpace(result)&&System.IO.Path.IsPathFullyQualified(result))
+                System.IO.File.WriteAllText(result+".receipt",(++writes).ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+doc.Text);
+        };
         body.Children.Add(doc);
         var textOnly = new RichTextBox { Height=34, IsReadOnly=true };
         AutomationProperties.SetName(textOnly,"Synthetic read-only document");

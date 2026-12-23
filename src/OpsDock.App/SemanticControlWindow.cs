@@ -7,6 +7,8 @@ using System.Windows.Media;
 using Brushes = System.Windows.Media.Brushes;
 using System.Windows.Threading;
 using OpsDock.App.Services;
+using OpsDock.LaunchOnly;
+using OpsDock.LaunchOnly.Windows;
 using W = System.Windows.Controls;
 
 namespace OpsDock.App;
@@ -34,6 +36,26 @@ internal sealed class SemanticControlWindow : Window
 
     private readonly W.ComboBox assistantMode = new() { MinHeight=34,SelectedIndex=0 };
     private readonly W.ComboBox scopeMode = new() { MinHeight = 34, SelectedIndex = 0 };
+    private sealed class LaunchShare(IUriLauncher launcher,string url)
+    {
+        internal readonly CancellationTokenSource Stop=new();
+        internal readonly LaunchGrant Grant=new(launcher);
+        internal Caller Caller=null!;
+        internal readonly string Url=url;
+        internal bool Current=>!Stop.IsCancellationRequested&&Grant.Status(Caller).State!="idle";
+    }
+    private LaunchShare? launchShare;
+    private bool SessionExists=>share is not null||launchShare is not null;
+    private readonly W.ComboBox launchSite=new(){MinHeight=36,Visibility=Visibility.Collapsed,SelectedIndex=-1,Margin=new(0,7,0,4)};
+#if OPSDOCK_CONSUMER_VALIDATION
+    private IUriLauncher? qaUriLauncher;
+#endif
+    private string? SelectedLaunchUrl=>launchSite.SelectedIndex switch{0=>LaunchContract.Youtube,1=>LaunchContract.Yandex,_=>null};
+    private string[] ScopeChoices(bool local)
+    {
+        string[] choices=[T("Одно окно","One window"),T("Несколько окон","Multiple windows"),T("Монитор","Monitor"),T("Весь рабочий стол","Entire desktop")];
+        return local?choices:[..choices,T("Открыть сайт один раз","Open one website once")];
+    }
     private readonly W.ListBox windows = new() { MinHeight = 76, MaxHeight = 148 };
     private readonly W.ListBox monitors = new() { MinHeight = 60, MaxHeight = 130 };
     private readonly W.ListBox controls = new() { MinHeight = 96, MaxHeight = 180 };
@@ -104,7 +126,7 @@ internal sealed class SemanticControlWindow : Window
     private bool hiddenForOverlay,fixtureQaRunning = false;
     internal bool LocalMode=>assistantMode.SelectedIndex==1;
     private IReadOnlyList<SemanticMonitor> availableMonitors = [];
-    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", _ => "window" };
+    private string Mode => scopeMode.SelectedIndex switch { 1 => "windows", 2 => "monitor", 3 => "desktop", 4 => "launch", _ => "window" };
     private bool closed;
     private bool scanningWindows;
     private static int nativeOperation;
@@ -144,7 +166,7 @@ internal sealed class SemanticControlWindow : Window
         assistantMode.SelectedIndex=localVoice?1:0;
         AutomationProperties.SetAutomationId(assistantMode,"SemanticAssistantMode");
         assistantMode.Margin=new(0,0,0,10); body.Children.Add(assistantMode);
-        scopeMode.ItemsSource = new[] { T("Одно окно","One window"), T("Несколько окон","Multiple windows"), T("Монитор","Monitor"), T("Весь рабочий стол","Entire desktop") };
+        scopeMode.ItemsSource = ScopeChoices(LocalMode);
         scopeMode.SelectedIndex=0;
         AutomationProperties.SetAutomationId(scopeMode,"SemanticScopeMode");
         scopeCard.Children.Add(scopeMode);
@@ -153,6 +175,10 @@ internal sealed class SemanticControlWindow : Window
         foreach(var list in new[]{windows,monitors,controls}) ThemeList(list); windows.DisplayMemberPath="Title"; monitors.DisplayMemberPath="Id";
         scopeCard.Children.Add(windows);
         scopeCard.Children.Add(monitors);
+        launchSite.ItemsSource=new[]{T("YouTube","YouTube"),T("Яндекс Музыка","Yandex Music")};
+        AutomationProperties.SetAutomationId(launchSite,"SemanticLaunchSite");
+        launchSite.ToolTip=T("Только выбранный сайт, только один запуск. Никаких окон или экрана.","Only the selected website, one launch. No window or screen access.");
+        scopeCard.Children.Add(launchSite);
         scopeCard.Children.Add(scopeHint);
         scopeCard.Children.Add(selection);
         scopeCard.Children.Add(status);
@@ -285,10 +311,11 @@ internal sealed class SemanticControlWindow : Window
         Content=background;
         ConsumerDialogs.ApplySurface(this,background,surface,reflection);
 
-        assistantMode.SelectionChanged+=(_,_)=>{if(share is not null)Revoke(T("Режим изменён.","Mode changed."));ApplyMode();UpdateButtons();};
+        assistantMode.SelectionChanged+=(_,_)=>{if(SessionExists)Revoke(T("Режим изменён.","Mode changed."));ApplyMode();UpdateButtons();};
         scopeMode.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Область изменена.","Scope changed.")); ApplyMode(); UpdateButtons(); };
         windows.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Окна изменены.","Windows changed.")); UpdateSelection(); UpdateButtons(); };
         monitors.SelectionChanged += (_,_) => { if(share is not null) Revoke(T("Монитор изменён.","Monitor changed.")); UpdateSelection(); UpdateButtons(); };
+        launchSite.SelectionChanged+=(_,_)=>{if(SessionExists)Revoke(T("Сайт изменён.","Website changed."));UpdateSelection();UpdateButtons();};
         controls.SelectionChanged += (_, _) =>
         {
             kinds.ItemsSource = (controls.SelectedItem as SemanticWindowBackend.Control)?.Actions;
@@ -297,7 +324,7 @@ internal sealed class SemanticControlWindow : Window
         };
         kinds.SelectionChanged += (_, _) => { value.Visibility = kinds.SelectedItem is "set_text" ? Visibility.Visible : Visibility.Collapsed; UpdateButtons(); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && !hiddenForOverlay) Revoke(T("Окно управления свёрнуто.", "Control panel minimized.")); };
-        IsVisibleChanged += (_, _) => { if (!IsVisible && share is not null && !hiddenForOverlay) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible && SessionExists && !hiddenForOverlay) Revoke(T("Окно управления скрыто.", "Control panel hidden.")); };
         Closed += (_, _) =>
         {
             closed = true; timer.Stop();linkStop?.Cancel();
@@ -309,6 +336,8 @@ internal sealed class SemanticControlWindow : Window
         {
             if (share is { } s && (!s.Scope.IsCurrent() || s.Stop.IsCancellationRequested))
                 Revoke(T("Целевое окно недоступно. Доступ отозван.", "Target unavailable. Access revoked."));
+            else if(launchShare is { } launch&&!launch.Current)
+                Revoke(T("Разрешение открытия сайта истекло.","Website launch permission expired."));
             else UpdateButtons();
         };
         timer.Start();
@@ -327,7 +356,7 @@ internal sealed class SemanticControlWindow : Window
         if(!System.IO.Path.IsPathFullyQualified(exe)||!System.IO.File.Exists(exe))
             throw new InvalidOperationException("Synthetic fixture executable missing.");
         await VerifyLinkCtaForQaAsync();
-        System.IO.File.Delete(resultPath);
+        System.IO.File.Delete(resultPath);System.IO.File.Delete(resultPath+".receipt");
         var info=new ProcessStartInfo(exe) {UseShellExecute=false};
         info.Environment["OPSDOCK_QA_RESULT_FILE"]=resultPath;
         using var fixture=Process.Start(info)??throw new InvalidOperationException("Fixture did not start.");
@@ -357,6 +386,7 @@ internal sealed class SemanticControlWindow : Window
                     throw new InvalidOperationException("Operation permitted before remote start: "+denied.Op);
             if(!IsOk(await SendWireAsync(new("start")))||!active.Active)
                 throw new InvalidOperationException("Pre-armed remote start did not work through the pipe.");
+            if(IsOk(await SendWireAsync(new("open_url",Url:LaunchContract.Youtube))))throw new InvalidOperationException("Ordinary window grant permitted launch.");
             if(IsOk(await SendWireAsync(new("frame"))))
                 throw new InvalidOperationException("Frame was enabled by default.");
             var reportReply=await SendWireAsync(new("report",null,"action","Synthetic report"));
@@ -378,6 +408,24 @@ internal sealed class SemanticControlWindow : Window
                 throw new InvalidOperationException("Synthetic Document capability mismatch. UIA roles/actions: "+
                     string.Join("; ",active.Controls.Select(c=>c.Role+"="+string.Join(",",c.Actions)))+
                     "; diagnostic="+active.Scope.ObservationDiagnostic);
+            var documentControl=active.Controls.Single(c=>c.Role=="Document"&&c.Actions.Contains("set_text"));
+            var writeReply=await RouteAsync(new("action",documentControl.Ref,"set_text","OpsDock synthetic receipt"),CancellationToken.None);
+            string actualReceipt="";
+            for(int i=0;i<30;i++)
+            {
+                try{if(System.IO.File.Exists(resultPath+".receipt"))actualReceipt=System.IO.File.ReadAllText(resultPath+".receipt");}
+                catch(System.IO.IOException){}
+                if(actualReceipt.Length!=0)break;
+                await Task.Delay(100);
+            }
+            string textReceipt=StatusOf(writeReply);
+            var receiptJson=System.Text.Json.JsonSerializer.SerializeToElement(writeReply);
+            if(!IsOk(writeReply)||actualReceipt!="1:OpsDock synthetic receipt"||
+                !receiptJson.TryGetProperty("mustObserveAgain",out var observeRequired)||!observeRequired.GetBoolean())
+                throw new InvalidOperationException("Synthetic set_text failed: "+textReceipt+", write count/content mismatch or ref not expired.");
+            // Readback may be conservatively unavailable on a provider. The
+            // actual local write above is separately verified by fixture output.
+            await RouteAsync(new("observe"),CancellationToken.None);
             var button=active.Controls.SingleOrDefault(c=>c.Name.EndsWith(" · Increment counter",StringComparison.Ordinal)
                 &&c.Actions.Contains("invoke"));
             if(button is null) throw new InvalidOperationException("Synthetic increment control missing.");
@@ -451,8 +499,49 @@ internal sealed class SemanticControlWindow : Window
                 if(System.IO.File.ReadAllText(resultPath)!="2"||IsOk(await SendWireAsync(new("observe"))))
                     throw new InvalidOperationException("Web synthetic count/Stop mismatch.");
             }
-            return "PASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
-                "\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
+            scopeMode.SelectedIndex=4;launchSite.SelectedIndex=0;
+            var fake=new QaUriLauncher();qaUriLauncher=fake;UpdateButtons();Start(remoteArm:true);
+            try
+            {
+                if(launchShare is null||share is not null||!stop.IsEnabled||!HasRemoteShare||
+                    StatusOf(await SendWireAsync(new("status")))!="armed"||
+                    IsOk(await SendWireAsync(new("open_url",Url:LaunchContract.Youtube))))
+                    throw new InvalidOperationException("Launch-only arm leaked dispatch or scope.");
+                if(!IsOk(await SendWireAsync(new("start"))))throw new InvalidOperationException("Launch-only start failed.");
+                foreach(var req in new[]{new SemanticRequest("observe"),new SemanticRequest("frame"),new SemanticRequest("action","fake","invoke"),new SemanticRequest("open_url",Url:LaunchContract.Yandex),new SemanticRequest("open_url",Url:LaunchContract.Youtube+"?x=1")})
+                    if(IsOk(await SendWireAsync(req)))throw new InvalidOperationException("Launch-only permitted denied operation "+req.Op);
+                var accepted=await SendWireAsync(new("open_url",Url:LaunchContract.Youtube));
+                if(!IsOk(accepted)||StatusOf(accepted)!="launch_accepted"||accepted.GetProperty("loaded_verified").GetBoolean()||
+                    accepted.GetProperty("retry").GetBoolean()||fake.Count!=1||fake.Last!=new Uri(LaunchContract.Youtube))
+                    throw new InvalidOperationException("Launch-only receipt or dispatch wrong.");
+                if(IsOk(await SendWireAsync(new("open_url",Url:LaunchContract.Youtube)))||fake.Count!=1||
+                    !IsOk(await SendWireAsync(new("stop")))||IsOk(await SendWireAsync(new("open_url",Url:LaunchContract.Youtube))))
+                    throw new InvalidOperationException("Launch-only replay or Stop failed.");
+            }
+            finally{Revoke("Launch QA finished.");qaUriLauncher=null;scopeMode.SelectedIndex=0;}
+            if(webOrigin is { } testOrigin&&connectionHost is { } testHost)
+            {
+                scopeMode.SelectedIndex=4;launchSite.SelectedIndex=1;qaUriLauncher=new QaUriLauncher();UpdateButtons();Start(remoteArm:true);
+                try
+                {
+                    if(launchShare is not { } webLaunch)throw new InvalidOperationException("Launch-only web QA not armed.");
+                    var nativeFake=(QaUriLauncher)qaUriLauncher;
+                    using var handler=new LaunchWebFixtureHttp(testOrigin);
+                    using var http=new System.Net.Http.HttpClient(handler);
+                    long epoch=testHost.Epoch;
+                    var binding=new PersistentDeviceBinding(testOrigin,handler.Device,handler.Token,DateTimeOffset.UtcNow.AddDays(1));
+                    var grant=await PersistentDeviceClient.ArmLaunchAsync(http,binding,testOrigin,LaunchContract.Yandex,epoch,()=>testHost.Epoch,webLaunch.Stop.Token);
+                    if(!handler.Armed||grant.Lease!=handler.Lease||grant.AgentToken!=handler.Agent)
+                        throw new InvalidOperationException("Launch-only arm request mismatch.");
+                    await testHost.RunWebPairingForQaAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,webLaunch.Stop.Token,http)
+                        .WaitAsync(TimeSpan.FromSeconds(15));
+                    if(!handler.Passed||nativeFake.Count!=1||nativeFake.Last!=new Uri(LaunchContract.Yandex)||launchShare is not null||HasRemoteShare)
+                        throw new InvalidOperationException("Launch-only web mock receipt, launch count, or Stop not confirmed.");
+                }
+                finally{Revoke("Launch web QA finished.");qaUriLauncher=null;scopeMode.SelectedIndex=0;}
+            }
+            return "PASS launch-only mock arm + web poll/complete/stop; exact one-shot named pipe with fake launcher, no real URL; cross URL/window/frame denied, Stop.\nPASS unlinked CTA: mocked device/start, code + URL, exactly one injected browser launch, cancel and visible failure.\nPASS Web mock HTTP through actual native host: start, observe, single real fixture invoke (+1), Stop/no new access. Frame stays disabled.\nPASS persistent startup/idle, armed remote start, display-only pointer motion, active ChatGPT message and frame separate grant/Off, local no MCP/frame/mic; invoke count=1; status="+replyStatus+"; password excluded; Stop denies observe/action/frame"+
+                "\nPASS synthetic set_text exactly once; mustObserveAgain=true; provider receipt="+textReceipt+"\nsingle-window PNG: "+single+"\nmulti-window PNG: "+multi;
             async Task<System.Text.Json.JsonElement> SendWireAsync(SemanticRequest req)
             {
                 string name=connectionHost?.PipeName??throw new InvalidOperationException("QA session has no MCP connection.");
@@ -462,7 +551,7 @@ internal sealed class SemanticControlWindow : Window
                 var fields=new Dictionary<string,string>{{"op",req.Op}};
                 if(req.Ref is { } reference)fields["ref"]=reference;
                 if(req.Kind is { } kind)fields["kind"]=kind;
-                if(req.Text is { } text)fields["text"]=text;
+                if(req.Text is { } text)fields["text"]=text;if(req.Url is { } url)fields["url"]=url;
                 var message=System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(fields)+"\n");
                 await pipe.WriteAsync(message,timeout.Token);
                 var line=await SemanticPipeEndpoint.ReadLineAsync(pipe,SemanticPipeEndpoint.MaximumResponse,timeout.Token);
@@ -512,6 +601,62 @@ internal sealed class SemanticControlWindow : Window
             .TryGetProperty("ok",out var ok)&&ok.ValueKind==System.Text.Json.JsonValueKind.True;
         static string StatusOf(object response)=>System.Text.Json.JsonSerializer.SerializeToElement(response)
             .TryGetProperty("status",out var value)?value.GetString()??"<null>":"<missing>";
+    }
+
+    private sealed class LaunchWebFixtureHttp(Uri origin):System.Net.Http.HttpMessageHandler
+    {
+        internal readonly string Device=new('d',64),Token=new('e',64),Agent=new('a',64),Lease=new('b',64);
+        internal bool Armed,Revoked;private int issued,completed;
+        private readonly string[] ops=["start","open_url","stop"];
+        internal bool Passed=>Armed&&Revoked&&issued==3&&completed==3;
+        protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage req,CancellationToken ct)
+        {
+            using var doc=System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));var b=doc.RootElement;
+            object response;
+            if(req.RequestUri==new Uri(origin,"/device/arm-launch"))
+            {
+                if(Armed||req.Headers.Authorization?.Parameter!=Token||b.GetProperty("device_id").GetString()!=Device||
+                    b.GetProperty("url").GetString()!=LaunchContract.Yandex||!PersistentDeviceClient.Opaque(b.GetProperty("arm_nonce").GetString()))
+                    throw new InvalidOperationException("Native launch arm auth or URL mismatch.");
+                Armed=true;response=new{lease=Lease,agent_token=Agent,expires_in=120};
+            }
+            else
+            {
+                if(!Armed||req.RequestUri!=new Uri(origin,"/agent")||req.Headers.Authorization?.Parameter!=Agent||b.GetProperty("lease").GetString()!=Lease)
+                    throw new InvalidOperationException("Launch-only agent auth mismatch.");
+                switch(b.GetProperty("op").GetString())
+                {
+                    case "poll":
+                        if(issued!=completed||issued>=ops.Length)response=new{job=(object?)null};
+                        else
+                        {
+                            var op=ops[issued];var fields=new Dictionary<string,string>{{"op",op}};
+                            if(op=="open_url")fields["url"]=LaunchContract.Yandex;
+                            response=new{job=new{id=(++issued).ToString("x64"),lease=Lease,state="taken",request=fields}};
+                        }
+                        break;
+                    case "complete":
+                        var r=b.GetProperty("response");
+                        if(!r.GetProperty("ok").GetBoolean()||issued!=completed+1||b.GetProperty("id").GetString()!=issued.ToString("x64"))
+                            throw new InvalidOperationException("Launch-only completion mismatch.");
+                        string? status=r.GetProperty("status").GetString();
+                        if(ops[completed]=="start"&&status!="active"||ops[completed]=="stop"&&status!="stopped"||
+                            ops[completed]=="open_url"&&(status!="launch_accepted"||r.GetProperty("retry").GetBoolean()||r.GetProperty("loaded_verified").GetBoolean()))
+                            throw new InvalidOperationException("Launch-only completion receipt wrong.");
+                        completed++;response=new{ok=true};break;
+                    case "revoke":Revoked=true;response=new{ok=true};break;
+                    default:throw new InvalidOperationException("Unknown launch-only QA operation.");
+                }
+            }
+            return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {RequestMessage=req,Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(response),System.Text.Encoding.UTF8,"application/json")};
+        }
+    }
+
+    private sealed class QaUriLauncher:IUriLauncher
+    {
+        internal int Count;internal Uri? Last;
+        public Task<bool> OpenAsync(Uri uri,CancellationToken token){token.ThrowIfCancellationRequested();Count++;Last=uri;return Task.FromResult(true);}
     }
 
     private async Task VerifyLinkCtaForQaAsync()
@@ -649,12 +794,12 @@ internal sealed class SemanticControlWindow : Window
         }
         VerifyPairingCodeForQa();
         SemanticPointerMarker.VerifyArtworkForQa();
-        if(scopeMode.Items.Count!=4 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
+        if(scopeMode.Items.Count!=5 || assistantMode.Items.Count!=2 || Content is not W.Grid || start.IsEnabled && windows.SelectedItems.Count==0)
             throw new InvalidOperationException("Scope panel is incomplete or opened with an implicit grant.");
         if(start.Visibility!=Visibility.Collapsed||arm.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("ChatGPT mode must offer only the remote prepare action.");
         assistantMode.SelectedIndex=1;
-        if(start.Visibility!=Visibility.Visible || arm.Visibility!=Visibility.Collapsed || copy.Visibility!=Visibility.Collapsed || copyConfig.Visibility!=Visibility.Collapsed || connectionCard.Visibility!=Visibility.Collapsed)
+        if(scopeMode.Items.Count!=4 || start.Visibility!=Visibility.Visible || arm.Visibility!=Visibility.Collapsed || copy.Visibility!=Visibility.Collapsed || copyConfig.Visibility!=Visibility.Collapsed || connectionCard.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Local mode offers an MCP arm/copy.");
         assistantMode.SelectedIndex=0;
         scopeMode.SelectedIndex=1;
@@ -764,12 +909,21 @@ internal sealed class SemanticControlWindow : Window
     }
     private void ApplyMode()
     {
+        int wantedCount=LocalMode?4:5;
+        if(scopeMode.Items.Count!=wantedCount)
+        {
+            int index=scopeMode.SelectedIndex;
+            scopeMode.ItemsSource=ScopeChoices(LocalMode);
+            scopeMode.SelectedIndex=index>=0&&index<wantedCount?index:0;
+        }
+        launchSite.Visibility=Mode=="launch"&&!LocalMode?Visibility.Visible:Visibility.Collapsed;
         bool onWindows=Mode is "window" or "windows";
         windows.SelectionMode=Mode=="windows"?W.SelectionMode.Multiple:W.SelectionMode.Single;
         windows.Visibility=onWindows?Visibility.Visible:Visibility.Collapsed;
         monitors.Visibility=Mode=="monitor"?Visibility.Visible:Visibility.Collapsed;
         scopeHint.Text=Mode switch
         {
+            "launch"=>T("ChatGPT сможет один раз открыть только этот сайт в браузере. Доступ к окнам и экрану не предоставляется. Разрешение действует 2 минуты.","ChatGPT can open only this website once in the browser. No window or screen access. Permission expires in 2 minutes."),
             "windows"=>T("Выбери два или больше окон. Новые окна не получают доступ автоматически.","Select two or more windows; new windows are not granted access."),
             "monitor"=>T("Доступ к выбранному физическому монитору. При отдельном показе кадр содержит всё видимое.","Access to the selected physical monitor. Separately enabled frames contain all visible content."),
             "desktop"=>T("Доступ ко всем подключённым мониторам. При отдельном показе кадры содержат всё видимое.","Access to all connected monitors. Separately enabled frames contain all visible content."),
@@ -785,6 +939,7 @@ internal sealed class SemanticControlWindow : Window
                 _=>T("Управление только в выбранном окне.","Control only in the selected window.")
             };
         }
+        arm.Content=Mode=="launch"?T("Разрешить открытие сайта","Allow website launch"):T("Подготовить запуск из ChatGPT","Prepare start from ChatGPT");
         start.Content=LocalMode?T("Начать локально","Start local"):T("Начать сейчас","Start now");
         UpdateSelection();
     }
@@ -792,6 +947,7 @@ internal sealed class SemanticControlWindow : Window
     {
         selection.Text=Mode switch
         {
+            "launch"=>SelectedLaunchUrl is { } site?site:T("Выбери сайт.","Choose a website."),
             "monitor"=>monitors.SelectedItem is SemanticMonitor monitor ? T("Выбран монитор: ","Selected monitor: ")+monitor.Id+" · "+monitor.Bounds.Width+"×"+monitor.Bounds.Height : T("Монитор не выбран","No monitor selected"),
             "desktop"=>T("Мониторов: ","Monitors: ")+availableMonitors.Count,
             _=>T("Выбрано окон: ","Selected windows: ")+windows.SelectedItems.Count
@@ -799,11 +955,11 @@ internal sealed class SemanticControlWindow : Window
     }
     private void UpdateButtons()
     {
-        bool exists=share is { Stop.IsCancellationRequested:false };
-        bool active=exists&&share!.Active;
+        bool exists=SessionExists;
+        bool active=share is {Active:true,Stop.IsCancellationRequested:false};
         bool ready=active && share is { Busy:false } && !NativeBusy;
-        refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=!exists&&!scanningWindows;
-        bool selected=Mode switch { "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
+        refresh.IsEnabled=assistantMode.IsEnabled=scopeMode.IsEnabled=windows.IsEnabled=monitors.IsEnabled=launchSite.IsEnabled=!exists&&!scanningWindows;
+        bool selected=Mode switch { "launch"=>!LocalMode&&SelectedLaunchUrl is not null, "windows"=>windows.SelectedItems.Count>=2, "monitor"=>monitors.SelectedItem is SemanticMonitor,
             "desktop"=>availableMonitors.Count>0, _=>windows.SelectedItems.Count==1 };
         bool webReady=webOrigin is null||fixtureQaRunning||
             webDevice is { } linked&&PersistentDeviceClient.Valid(linked,webOrigin);
@@ -817,7 +973,7 @@ internal sealed class SemanticControlWindow : Window
         // existing common guard; local voice still starts immediately.
         start.Visibility=LocalMode?Visibility.Visible:Visibility.Collapsed;
         arm.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
-        stop.IsEnabled=exists;stop.Visibility=exists?Visibility.Visible:Visibility.Collapsed;
+        stop.IsEnabled=exists;stop.Visibility=exists?Visibility.Visible:Visibility.Collapsed;refresh.Visibility=Mode=="launch"?Visibility.Collapsed:Visibility.Visible;
         copy.IsEnabled=copyConfig.IsEnabled=connectionHost is not null&&!LocalMode;
         copy.Visibility=copyConfig.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
         connectionCard.Visibility=LocalMode?Visibility.Collapsed:Visibility.Visible;
@@ -847,13 +1003,13 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task RefreshWindowsAsync()
     {
-        if (closed || share is not null || scanningWindows) return;
+        if (closed || SessionExists || scanningWindows) return;
         scanningWindows = true; UpdateButtons();
         try
         {
             var sources = await Task.Run(() => (Windows:SemanticWindowBackend.ListWindows(), Monitors:SemanticScopeBackend.ListMonitors())).WaitAsync(TimeSpan.FromSeconds(4));
             var list=sources.Windows;
-            if (closed || share is not null) return;
+            if (closed || SessionExists) return;
             windows.ItemsSource = list;
             windows.SelectedIndex = -1;
             availableMonitors=sources.Monitors; monitors.ItemsSource=availableMonitors; monitors.SelectedIndex=-1;
@@ -866,7 +1022,12 @@ internal sealed class SemanticControlWindow : Window
 
     private void Start(bool remoteArm=false)
     {
-        if (closed || share is not null || NativeBusy || !start.IsEnabled || (remoteArm&&LocalMode)) return;
+        if (closed || SessionExists || NativeBusy || !start.IsEnabled || (remoteArm&&LocalMode)) return;
+        if(Mode=="launch")
+        {
+            if(remoteArm&&!LocalMode&&SelectedLaunchUrl is { } url)StartLaunch(url);
+            return;
+        }
         var targets=Mode is "window" or "windows" ? windows.SelectedItems.Cast<SemanticWindowBackend.Target>().ToArray() : [];
         var screens=Mode=="monitor" && monitors.SelectedItem is SemanticMonitor one ? new[]{one} :
             Mode=="desktop" ? availableMonitors.ToArray() : [];
@@ -884,6 +1045,77 @@ internal sealed class SemanticControlWindow : Window
         if(s.LocalVoice) EnableLocalVoice(s);
         else if(webOrigin is { } relay&&!fixtureQaRunning) _=PairWebAsync(s,relay);
         UpdateButtons();
+    }
+
+    private void StartLaunch(string url)
+    {
+        if(SessionExists||LocalMode||connectionHost is null||!LaunchContract.TryUri(url,out _))return;
+        IUriLauncher launcher;
+#if OPSDOCK_CONSUMER_VALIDATION
+        if(fixtureQaRunning)launcher=qaUriLauncher??throw new InvalidOperationException("QA must inject the URI launcher.");
+        else
+#endif
+        launcher=new WindowsUriLauncher();
+        var next=new LaunchShare(launcher,url);
+        next.Caller=next.Grant.LocalArm("local-chatgpt",url);
+        connectionHost.Advance();Volatile.Write(ref launchShare,next);
+        status.Text=T("Готов открыть только выбранный сайт один раз. Жду команду ChatGPT. Стоп отменяет разрешение.","Ready to open the selected site once. Waiting for ChatGPT. Stop revokes permission.");
+        if(webOrigin is { } relay&&!fixtureQaRunning)_=PairLaunchWebAsync(next,relay);
+        UpdateButtons();
+    }
+    private async Task<object> RouteLaunchAsync(LaunchShare s,SemanticRequest req,CancellationToken token,bool remote)
+    {
+        if(closed||token.IsCancellationRequested||!ReferenceEquals(launchShare,s)||!s.Current)
+            return SemanticPipeEndpoint.Error("access_revoked");
+        if(req.Op=="stop"){Revoke(T("Разрешение открытия сайта отозвано.","Website permission revoked."));return new{ok=true,status="stopped"};}
+        if(!remote)return SemanticPipeEndpoint.Error("remote_start_required");
+        if(req.Op=="status")
+        {
+            var st=s.Grant.Status(s.Caller);
+            return new{ok=true,status=st.State,capability="launch-only",allowedUri=st.AllowedUri,frameEnabled=false};
+        }
+        if(req.Op=="start")
+        {
+            var r=s.Grant.Start(s.Caller);
+            if(r.Ok)status.Text=T("Можно открыть выбранный сайт один раз.","The selected website can be opened once.");
+            return new{ok=r.Ok,status=r.Status};
+        }
+        if(req.Op!="open_url")return SemanticPipeEndpoint.Error("launch_only");
+        var args=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{url=req.Url});
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token);
+        var result=await s.Grant.OpenAsync(s.Caller,args,limit.Token);
+        if(ReferenceEquals(launchShare,s)&&!closed)
+        {
+            if(result.Status=="launch_accepted")status.Text=T("Windows приняла запрос на открытие сайта. Загрузка страницы не проверялась. Повторный запуск запрещён.","Windows accepted the website launch. Page loading not verified. Further launch denied.");
+            else if(result.Status is "launch_refused" or "outcome_unknown")status.Text=T("Запуск не подтверждён. Повторять автоматически нельзя.","Launch was not confirmed. No automatic retry.");
+            UpdateButtons();
+        }
+        return new{ok=result.Ok,status=result.Status,retry=false,loaded_verified=false};
+    }
+    private async Task PairLaunchWebAsync(LaunchShare s,Uri relay)
+    {
+        if(connectionHost is not { } host||!ReferenceEquals(launchShare,s))return;
+        long epoch=host.Epoch;
+        try
+        {
+            using var client=SemanticWebAgent.NewClient();
+            var binding=webDevice??throw new InvalidOperationException("Device link required.");
+            var grant=await PersistentDeviceClient.ArmLaunchAsync(client,binding,relay,s.Url,epoch,()=>host.Epoch,s.Stop.Token);
+            if(!ReferenceEquals(launchShare,s)||host.Epoch!=epoch||s.Stop.IsCancellationRequested||!s.Current)
+            {
+                try
+                {
+                    using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    using var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,grant.AgentEndpoint);
+                    request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",grant.AgentToken);
+                    request.Content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{op="revoke",lease=grant.Lease}),System.Text.Encoding.UTF8,"application/json");
+                    using var ignored=await client.SendAsync(request,finish.Token);
+                }catch(Exception){}
+                return;
+            }
+            await host.RunWebPairingAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,s.Stop.Token);
+        }
+        catch(Exception){if(ReferenceEquals(launchShare,s))Revoke(T("Подключение для открытия сайта остановлено.","Website launch connection stopped."));}
     }
 
     // Linking alone does not grant access or arm a scope.
@@ -950,7 +1182,7 @@ internal sealed class SemanticControlWindow : Window
     private async Task LinkWebDeviceAsync(Uri relay)
     {
         if(linkStop is { } existing){existing.Cancel();return;}
-        if(share is not null||closed||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
+        if(SessionExists||closed||webOrigin!=relay){if(!closed)pairing.Text=T("Подключение недоступно в текущем состоянии.","Connection is unavailable in the current state.");return;}
         using var stopLink=new CancellationTokenSource();
         linkStop=stopLink;pairing.Text=T("Подключаюсь к серверу…","Connecting to server…");UpdateButtons();
         try
@@ -991,7 +1223,7 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task UnlinkWebDeviceAsync(Uri relay)
     {
-        if(share is not null||closed||linkStop is not null||webDevice is not { } binding)return;
+        if(SessionExists||closed||linkStop is not null||webDevice is not { } binding)return;
         using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(8));
         linkStop=cancel;UpdateButtons();
         try
@@ -1253,9 +1485,12 @@ internal sealed class SemanticControlWindow : Window
         UpdateButtons();
     }
 
-    internal bool HasRemoteShare=>Volatile.Read(ref share) is {LocalVoice:false,Stop.IsCancellationRequested:false};
+    internal bool HasRemoteShare=>Volatile.Read(ref launchShare) is {Stop.IsCancellationRequested:false}||
+        Volatile.Read(ref share) is {LocalVoice:false,Stop.IsCancellationRequested:false};
     internal bool ConnectionAuthorized()
     {
+        var launch=Volatile.Read(ref launchShare);
+        if(launch is not null)return launch.Current;
         var current=Volatile.Read(ref share);
         // Idle requests may receive explicit not-armed/idle errors; actual
         // access is gated by RouteAsync and the persistent session epoch.
@@ -1267,6 +1502,7 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task<object> RouteAsync(SemanticRequest req, CancellationToken token,bool remote=false)
     {
+        if(launchShare is { } launch) return await RouteLaunchAsync(launch,req,token,remote);
         if (token.IsCancellationRequested || closed || share is not { } s || s.Stop.IsCancellationRequested)
             return SemanticPipeEndpoint.Error("access_revoked");
         if (req.Op == "stop")
@@ -1430,6 +1666,11 @@ internal sealed class SemanticControlWindow : Window
 
     private void Revoke(string reason)
     {
+        if(launchShare is { } oldLaunch)
+        {
+            connectionHost?.Advance();Volatile.Write(ref launchShare,null);
+            oldLaunch.Stop.Cancel();oldLaunch.Grant.Dispose();
+        }
         if (share is { } old)
         {
             connectionHost?.Advance();

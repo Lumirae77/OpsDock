@@ -11,7 +11,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     manifest = json.loads(z.read("plugin.json"))
     assert manifest["name"] == "opsdock-semantic-local"
-    assert manifest["version"] == "0.3.0"
+    assert manifest["version"] == "0.3.2"
     assert manifest["extensions"]["com.openai"]["requires_local_executor"] is True
     mcp = json.loads(z.read("mcp.json"))["mcpServers"]
     assert list(mcp) == ["opsdock-semantic"]
@@ -24,7 +24,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.read("server/OpsDock.SemanticMcp.exe")[:2] == b"MZ"
     skill = z.read("skills/opsdock-control/SKILL.md").decode("utf-8")
     assert skill.startswith("---\nname: opsdock-control\n")
-    for term in ("semantic_status", "semantic_start", "semantic_report", "semantic_observe", "semantic_action", "semantic_frame", "semantic_stop"):
+    for term in ("semantic_status", "semantic_start", "semantic_report", "semantic_observe", "semantic_action", "semantic_frame", "semantic_stop", "semantic_open_url"):
         assert term in skill
     assert "Never report passwords" in skill
 print("Plugin ZIP: four entries, metadata, local stdio and skill verified.")

@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace OpsDock.App;
 
 // A narrow local protocol. The pipe conveys requests, never grants permission.
-internal sealed record SemanticRequest(string Op, string? Ref = null, string? Kind = null, string? Text = null)
+internal sealed record SemanticRequest(string Op, string? Ref = null, string? Kind = null, string? Text = null, string? Url = null)
 {
     // Server-side stamp only; never accepted from JSON.
     internal long SessionEpoch { get; init; }
@@ -26,11 +26,15 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var item in doc.RootElement.EnumerateObject())
             {
-                if (item.Name is not ("op" or "ref" or "kind" or "text") ||
+                if (item.Name is not ("op" or "ref" or "kind" or "text" or "url") ||
                     item.Value.ValueKind != JsonValueKind.String ||
                     !fields.TryAdd(item.Name, item.Value.GetString()!)) return null;
             }
             if (!fields.TryGetValue("op", out var op)) return null;
+            if (op == "open_url")
+                return fields.Count == 2 && fields.TryGetValue("url", out var url) &&
+                    OpsDock.LaunchOnly.LaunchContract.TryUri(url,out _) ? new(op,Url:url) : null;
+            if (fields.ContainsKey("url")) return null;
             if (op is "status" or "start" or "observe" or "stop" or "frame")
                 return fields.Count == 1 ? new(op) : null;
             if (op == "point")
@@ -188,7 +192,7 @@ internal sealed class SemanticPipeEndpoint : IAsyncDisposable
                             using var work = protectedResponse ?
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token, authorization) :
                                 CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" => 27, "observe" or "frame" => 15, _ => 4 }));
+                            work.CancelAfter(TimeSpan.FromSeconds(request.Op switch { "action" => 27, "observe" or "frame" => 15, "open_url" => 12, _ => 4 }));
                             try { response = await handler(request, work.Token).WaitAsync(work.Token).ConfigureAwait(false); }
                             catch (OperationCanceledException) { response = Error("timed_out_or_revoked"); }
                             catch (Exception) { response = Error("operation_failed"); }

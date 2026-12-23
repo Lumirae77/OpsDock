@@ -11,6 +11,10 @@ void Check(bool ok, string name)
 }
 foreach (string op in new[] { "observe", "status", "stop", "frame", "start" })
     Check(SemanticRequest.Parse($"{{\"op\":\"{op}\"}}")?.Op == op, "parse " + op);
+Check(SemanticRequest.Parse("""{"op":"open_url","url":"https://www.youtube.com/"}""") is {Op:"open_url",Url:"https://www.youtube.com/"},"open exact YouTube");
+Check(SemanticRequest.Parse("""{"op":"open_url","url":"https://music.yandex.ru/"}""") is {Op:"open_url",Url:"https://music.yandex.ru/"},"open exact Yandex Music");
+foreach(var badUrl in new[]{"""{"op":"open_url","url":"https://www.youtube.com/?x=1"}""","""{"op":"open_url","url":"http://www.youtube.com/"}""","""{"op":"open_url","url":"https://www.youtube.com/","ref":"a"}""","""{"op":"action","ref":"a","kind":"invoke","url":"https://www.youtube.com/"}""","""{"op":"status","url":"https://www.youtube.com/"}"""})
+    Check(SemanticRequest.Parse(badUrl) is null,"reject launch shape or URL");
 foreach (string k in SemanticRequest.Kinds.Where(k => k != "set_text"))
     Check(SemanticRequest.Parse($"{{\"op\":\"action\",\"ref\":\"c-1\",\"kind\":\"{k}\"}}")?.Kind == k,k);
 Check(SemanticRequest.Parse("{\"op\":\"action\",\"ref\":\"c-1\",\"kind\":\"set_text\",\"text\":\"Привет 🌙\"}")?.Text == "Привет 🌙","valid Unicode text");
