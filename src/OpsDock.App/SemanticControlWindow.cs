@@ -84,7 +84,7 @@ internal sealed class SemanticControlWindow : Window
 #endif
         }
     }
-    private string BrowserQaLabel=>T("Браузер · тестовая вкладка QA","Browser · QA test tab");
+    private string BrowserQaLabel=>T("Вкладка браузера (тест)","Browser tab (test)");
     private readonly WindowsStartAppCatalog appCatalog=new();
     private AppLaunchPicker? appPicker;
     // Browser app-launch remains opt-in until separate v10 relay/SQL is reviewed.
@@ -1160,7 +1160,7 @@ internal sealed class SemanticControlWindow : Window
         monitors.Visibility=Mode=="monitor"?Visibility.Visible:Visibility.Collapsed;
         scopeHint.Text=Mode switch
         {
-            "browser-qa"=>T("Только локальная QA-страница. Подготовь запуск, затем нажми иконку тестового расширения на этой вкладке.","Only the local QA page. Prepare start, then click the test extension icon on that tab."),
+            "browser-qa"=>T("Оставь локальную тестовую вкладку открытой. OpsDock подключит её автоматически.","Leave the local test tab open. OpsDock connects automatically."),
             "visual"=>T("ChatGPT сможет видеть только выбранное окно после запуска. Действия по пикселям запрещены. Не выбирай окно с личными данными.","ChatGPT can see only the selected window after start. Pixel actions are disabled. Do not select private content."),
             "coordinate"=>T("ChatGPT сможет видеть выбранное окно и выполнять одно действие по свежему кадру. Физическая мышь не двигается; другие окна недоступны. Стоп отзывает доступ.","ChatGPT can see the selected window and request one action per fresh frame. No physical mouse movement or access to other windows. Stop revokes access."),
             "app-launch"=>T("Выбери одно приложение. ChatGPT сможет открыть его один раз, но не получит доступ к новому окну.","Choose one app. ChatGPT may launch it once, without access to the new window."),
@@ -1570,12 +1570,12 @@ internal sealed class SemanticControlWindow : Window
     {
         if(SessionExists||!BrowserQaEnabled||connectionHost is not { } host||webDevice is not { } binding)return;
         var next=new BrowserShare();connectionHost.Advance();long epoch=host.Epoch;
-        Volatile.Write(ref browserShare,next);status.Text=T("Жду привязку локальной QA-вкладки. Нажми иконку расширения.","Waiting for the local QA tab. Click the extension icon.");UpdateButtons();
+        Volatile.Write(ref browserShare,next);status.Text=T("Подключаю тестовую вкладку автоматически…","Connecting the test tab automatically…");UpdateButtons();
         try
         {
             using(var limit=CancellationTokenSource.CreateLinkedTokenSource(next.Stop.Token))
             {
-                limit.CancelAfter(TimeSpan.FromSeconds(45));
+                limit.CancelAfter(TimeSpan.FromSeconds(65));
                 var transport=await BrowserQaPipeTransport.ConnectAsync(limit.Token);
                 if(!ReferenceEquals(browserShare,next)||next.Stop.IsCancellationRequested||host.Epoch!=epoch){transport.Dispose();return;}
                 next.Session=new BrowserQaSession(transport);BrowserQaTrace.Record("peer_connected");

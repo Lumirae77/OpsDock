@@ -4,13 +4,13 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using OpsDock.App;
 if(!OperatingSystem.IsWindows()||args.Length<1||args[0]!=BrowserQaWire.Origin)return 1;
-using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(120));var ct=deadline.Token;
+using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(180));var ct=deadline.Token;
 using var input=Console.OpenStandardInput();using var output=Console.OpenStandardOutput();
 using var pipe=new NamedPipeClientStream(".",BrowserQaWire.PipeName,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
 try
 {
     using var hello=await BrowserQaWire.Read(input,ct);var session=BrowserQaWire.Hello(hello.RootElement);if(session is null)return 1;
-    await pipe.ConnectAsync(5000,ct);if(!Native.GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint id)||id==0||id>int.MaxValue)return 1;
+    await pipe.ConnectAsync(25000,ct);if(!Native.GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint id)||id==0||id>int.MaxValue)return 1;
     using var app=Process.GetProcessById((int)id);using var own=Process.GetCurrentProcess();string expected=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","OpsDock.App.exe"));if(app.HasExited||app.SessionId!=own.SessionId||!string.Equals(Path.GetFullPath(app.MainModule?.FileName??""),expected,StringComparison.OrdinalIgnoreCase))return 1;
     await BrowserQaWire.Write(pipe,hello.RootElement,ct);
     string[] commands=["observe","click","observe","stop"];

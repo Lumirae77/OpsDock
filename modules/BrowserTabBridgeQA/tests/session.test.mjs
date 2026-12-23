@@ -10,7 +10,7 @@ check('premature click denied',()=>{const s=session();assert.equal(s.accept(msg(
 check('foreign tab denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),{...tab,id:8},1001),false);assert.equal(s.active,false)});
 check('changed exact URL denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),{...tab,url:QA_URL+'#changed'},1001),false)});
 check('metadata unknown denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),undefined,1001),false)});
-check('expired session denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),tab,121001),false)});
+check('expired session denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),tab,181001),false)});
 check('wrong token denied',()=>{const s=session();assert.equal(s.accept({...msg('observe',1),session:'b'.repeat(32)},tab,1001),false)});
 check('extra command keys denied',()=>{const s=session();assert.equal(s.accept({...msg('observe',1),script:'x'},tab,1001),false)});
 check('replay denied',()=>{const s=session();assert.equal(s.accept(msg('observe',1),tab,1001),true);assert.equal(s.complete(1,{ok:true,documentId:'doc-A',count:0}),true);assert.equal(s.accept(msg('observe',1),tab,1002),false)});

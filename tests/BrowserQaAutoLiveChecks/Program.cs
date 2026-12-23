@@ -1,0 +1,10 @@
+using OpsDock.App;
+if(!OperatingSystem.IsWindows())throw new Exception("Windows only test");
+using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(80));var ct=deadline.Token;
+using var transport=await BrowserQaPipeTransport.ConnectAsync(ct);using var session=new BrowserQaSession(transport);if(!session.Start())throw new Exception("not armed");
+var first=await session.ObserveAsync(ct);if(!first.Ok||first.Count!=0||first.Ref is null)throw new Exception("initial observe refused");
+var action=await session.InvokeAsync(first.Ref,"invoke",ct);if(!action.Ok)throw new Exception("click not confirmed");
+if((await session.InvokeAsync(first.Ref,"invoke",ct)).Ok)throw new Exception("replay accepted");
+var after=await session.ObserveAsync(ct);if(!after.Ok||after.Count!=1||after.Ref is not null)throw new Exception("counter not confirmed");
+if(!await session.StopAsync(ct)||session.Current)throw new Exception("stop failed");
+Console.WriteLine("PASS native browser auto connection, actual tab counter=0->1, replay refused, Stop; no toolbar click");
