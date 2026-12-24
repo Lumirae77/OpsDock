@@ -10,13 +10,15 @@ export function eligibleTab(tab,granted){
   return granted===true && !!tab && int(tab.id) && int(tab.windowId) && tab.incognito===false && !!webUrl(tab.url);
 }
 const textOk = t => typeof t==='string' && t.length<=4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(t);
-const actionOk = a => a==='invoke'||a==='set_text';
+const actionOk = a => a==='invoke'||a==='set_text'||a==='scroll_up'||a==='scroll_down';
 const documentOk = d => typeof d==='string' && d.length>0 && d.length<=128;
 function refMap(controls){
   if(!Array.isArray(controls)||controls.length>200)return null;
   const refs=new Map();
   for(const item of controls){
     if(!plain(item)||!tokenOk(item.ref)||refs.has(item.ref)||!Array.isArray(item.actions)||item.actions.length===0||item.actions.length>2||!item.actions.every(actionOk)||new Set(item.actions).size!==item.actions.length)return null;
+    const scroll=item.actions.some(a=>a==='scroll_up'||a==='scroll_down');
+    if(scroll&&!item.actions.every(a=>a==='scroll_up'||a==='scroll_down'))return null;
     refs.set(item.ref,new Set(item.actions));
   }
   return refs;

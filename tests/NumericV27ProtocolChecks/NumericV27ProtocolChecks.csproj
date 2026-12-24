@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+ <ItemGroup><Compile Include="../../src/OpsDock.App/SemanticPipeEndpoint.cs;../../src/OpsDock.App/SemanticConnectionConfig.cs;../../src/OpsDock.App/LaunchGrant.cs;../../src/OpsDock.App/MultilineTextPolicy.cs;../../src/OpsDock.App/BackgroundCoordinateRequest.cs;../../src/OpsDock.App/ScopedCoordinateInput.cs;../../src/OpsDock.App/VisibleNumericReadback.cs;../../src/OpsDock.App/NumericFrameAgreement.cs;../../src/OpsDock.App/PersistentDeviceClient.cs" /></ItemGroup>
+</Project>

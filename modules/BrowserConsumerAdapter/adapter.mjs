@@ -39,10 +39,31 @@ export class BrowserAdapter{
       const action=m.op==='action';
       const out=await this.io.dom(target,s.documentId,m.op,action?{ref:m.ref,kind:m.kind,text:m.text}:undefined);
       if(epoch!==this.epoch||this.session!==s||!s.active)return no(action?'outcome_unknown':'revoked');
+      if(action&&(m.kind==='scroll_up'||m.kind==='scroll_down')){
+        // Reconfirm the same locally selected tab and permission before
+        // releasing a measured result; navigation/Stop may race the call.
+        const after=await this.io.get(s.tabId),allowed=await this.io.granted(after);
+        if(epoch!==this.epoch||this.session!==s||!s.active||!s.matches(after,allowed,this.io.now())){this.revoke();return no('outcome_unknown');}
+        // Same URL can reload with a different documentId before onUpdated is
+        // delivered. Ask top frame for identity only, never inspect page content.
+        if(out?.result?.status==='verified_scroll'){
+          const witness=await this.io.dom(after,null,'document_probe');
+          if(epoch!==this.epoch||this.session!==s||!s.active||witness?.documentId!==s.documentId||witness.documentId!==out.documentId||
+             !exact(witness.result,['ok','status'])||witness.result.ok!==true||witness.result.status!=='document_current'){
+            this.revoke();return no('outcome_unknown');
+          }
+        }
+      }
       const controls=action?[]:out?.result?.controls;
       if(!out?.result?.ok||!s.complete(m.seq,out.documentId,controls,this.io.now())){this.revoke();return no(action?'outcome_unknown':'observation_failed');}
       // Never pass browser-side arbitrary result fields into the MCP transport.
-      if(action)return {ok:true,status:'dispatched_unverified',mustObserveAgain:true};
+      if(action){
+        const scroll=m.kind==='scroll_up'||m.kind==='scroll_down';
+        // Only the typed scroll operation reports a synchronous measured viewport
+        // result; never promote an arbitrary website/invoke/text response.
+        const verified=scroll&&exact(out.result,['ok','status','mustObserveAgain'])&&out.result.status==='verified_scroll'&&out.result.mustObserveAgain===true;
+        return {ok:true,status:verified?'verified_scroll':'dispatched_unverified',mustObserveAgain:true};
+      }
       return {ok:true,status:'observed',controls:controls.map(c=>({ref:c.ref,name:typeof c.name==='string'?c.name.slice(0,160):'',actions:[...c.actions]}))};
     }catch{const action=m?.op==='action';this.revoke();return no(action?'outcome_unknown':'unavailable');}
     finally{this.busy=false;}

@@ -64,17 +64,21 @@ internal sealed class SemanticWebAgent
         if(request is null)throw new InvalidDataException("Invalid or disabled request.");
         return (id!,request with {SessionEpoch=epoch});
     }
-    private async Task Complete(string id,object result,CancellationToken ct)
+    private async Task Complete(string id,object result,CancellationToken ct,bool expectedNumeric=false)
     {
         var encoded=JsonSerializer.SerializeToElement(result);
         // Defense in depth: no legacy/local plaintext or plural frames leave the machine.
         if(encoded.TryGetProperty("frames",out _)||
-            (encoded.TryGetProperty("frame",out _)&&result is not FrameEnvelope.Reply))
+            (encoded.TryGetProperty("frame",out _)&&result is not FrameEnvelope.Reply and not FrameEnvelope.NumericReply)||
+            (encoded.TryGetProperty("numericReadback",out _)&&(!expectedNumeric||result is not FrameEnvelope.NumericReply))||
+            (expectedNumeric&&result is FrameEnvelope.Reply))
             throw new InvalidDataException("Web frame was not sealed.");
         if(JsonSerializer.SerializeToUtf8Bytes(result).Length>262144)throw new InvalidDataException("Result oversized.");
+        if(expectedNumeric)SemanticActionQaTrace.Numeric(result is FrameEnvelope.NumericReply?"transport_sealed_reply":"transport_error_reply");
         using var response=await PostAsync(new{op="complete",lease,id,response=result},ct).ConfigureAwait(false);
         if(!response.RootElement.TryGetProperty("ok",out var ok)||ok.ValueKind!=JsonValueKind.True)
             throw new InvalidDataException("Completion rejected.");
+        if(expectedNumeric)SemanticActionQaTrace.Numeric("transport_accepted");
     }
     internal async Task RunAsync(CancellationToken localStop)
     {
@@ -82,6 +86,7 @@ internal sealed class SemanticWebAgent
         lifetime.CancelAfter(TimeSpan.FromMinutes(10));
         var ct=lifetime.Token;
         CancellationTokenSource? work=null;Task<object>? running=null;string? runningId=null;
+        bool runningNumeric=false;
 #if OPSDOCK_CONSUMER_VALIDATION
         bool coordinateRunning=false;
         bool semanticRunning=false;
@@ -98,13 +103,13 @@ internal sealed class SemanticWebAgent
                     if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_begin");
                     if(semanticRunning)SemanticActionQaTrace.Record("agent_action_complete_begin");
 #endif
-                    await Complete(runningId!,value,ct).ConfigureAwait(false);
+                    await Complete(runningId!,value,ct,runningNumeric).ConfigureAwait(false);
 #if OPSDOCK_CONSUMER_VALIDATION
                     if(coordinateRunning)CoordinateQaTrace.Record("agent_coordinate_complete_sent");
                     if(semanticRunning)SemanticActionQaTrace.Record("agent_action_complete_sent");
                     coordinateRunning=false;semanticRunning=false;
 #endif
-                    work!.Dispose();work=null;running=null;runningId=null;
+                    work!.Dispose();work=null;running=null;runningId=null;runningNumeric=false;
                 }
                 var polled=await Poll(ct).ConfigureAwait(false);
                 if(!Current(ct))break;
@@ -121,7 +126,7 @@ internal sealed class SemanticWebAgent
                     }
                     if(running is not null)throw new InvalidDataException("Concurrent normal job.");
                     work=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    work.CancelAfter(TimeSpan.FromSeconds(27));runningId=job.Id;
+                    work.CancelAfter(TimeSpan.FromSeconds(27));runningId=job.Id;runningNumeric=job.Request.WebNumericReadback;
 #if OPSDOCK_CONSUMER_VALIDATION
                     coordinateRunning=job.Request.Op=="coordinate";
                     semanticRunning=job.Request.Op is "action" or "invoke_sequence";

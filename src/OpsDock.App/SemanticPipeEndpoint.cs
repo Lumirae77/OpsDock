@@ -18,6 +18,7 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
     internal string? WebLease {get;init;}
     internal string? WebJob {get;init;}
     internal string? WebFrameKey {get;init;}
+    internal bool WebNumericReadback {get;init;}
     internal static SemanticRequest? ParseWeb(string json,string lease,string job)
     {
         static bool Opaque(string x)=>x is {Length:64}&&x.All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9');
@@ -29,7 +30,10 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
             if(e.ValueKind!=JsonValueKind.Object)return null;
             if(e.TryGetProperty("op",out var op)&&op.ValueKind==JsonValueKind.String&&op.GetString()=="frame")
             {
-                if(e.EnumerateObject().Count()!=2||!e.TryGetProperty("frame_key",out var key)||key.ValueKind!=JsonValueKind.String)return null;
+                bool numeric=e.TryGetProperty("readback",out var readback);
+                if(e.EnumerateObject().Count()!=(numeric?3:2)||
+                    numeric&&(readback.ValueKind!=JsonValueKind.String||readback.GetString()!=NumericFrameAgreement.Protocol)||
+                    !e.TryGetProperty("frame_key",out var key)||key.ValueKind!=JsonValueKind.String)return null;
                 string? encoded=key.GetString();
                 if(encoded is null||encoded.Length>684)return null;
                 byte[] spki=Convert.FromBase64String(encoded);
@@ -37,7 +41,7 @@ internal sealed record SemanticRequest(string Op, string? Ref = null, string? Ki
                 using RSA rsa=RSA.Create();rsa.ImportSubjectPublicKeyInfo(spki,out int used);
                 if(used!=spki.Length||rsa.KeySize!=2048||!rsa.ExportSubjectPublicKeyInfo().SequenceEqual(spki)||
                     !rsa.ExportParameters(false).Exponent!.SequenceEqual(new byte[]{1,0,1}))return null;
-                return new("frame"){WebLease=lease,WebJob=job,WebFrameKey=encoded};
+                return new("frame"){WebLease=lease,WebJob=job,WebFrameKey=encoded,WebNumericReadback=numeric};
             }
             var req=Parse(json);
             return req is null||req.Op=="frame"?null:req with{WebLease=lease,WebJob=job};

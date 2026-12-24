@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpsDock - browser control (development)",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Connects a locally selected browser tab to OpsDock.",
   "permissions": [
     "nativeMessaging",

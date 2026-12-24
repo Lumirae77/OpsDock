@@ -28,7 +28,10 @@ internal static class SemanticFrameCapture
     }
     private sealed record Encoded(int Width, int Height, string Base64);
 
-    internal sealed record CoordinateFrameResult(object Response,BackgroundCoordinateBackend.Frame? Witness);
+    internal sealed record CoordinateFrameResult(object Response,BackgroundCoordinateBackend.Frame? Witness)
+    {
+        internal long CapturedMonotonic {get;init;}
+    }
     internal static async Task<CoordinateFrameResult> CaptureCoordinateAsync(SemanticScopeBackend scope,Func<bool> authorized,
         bool coordinateEnabled,CancellationToken token)
     {
@@ -62,7 +65,7 @@ internal static class SemanticFrameCapture
                     frame_id=(witness?.Id??Guid.NewGuid()).ToString("D"),width=encoded.Width,height=encoded.Height,
                     sourceWidth=pixels.Width,sourceHeight=pixels.Height,capturedAtUnixMs,expiresInSeconds=15,
                     mimeType="image/png",data=encoded.Base64
-                }},witness);
+                }},witness){CapturedMonotonic=sampleAt};
             }
             finally{CryptographicOperations.ZeroMemory(pixels.Bgra);}
         }

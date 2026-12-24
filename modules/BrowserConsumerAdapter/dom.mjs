@@ -35,10 +35,32 @@ export function browserDom(op, request={}){
     if(el instanceof HTMLButtonElement||['button','checkbox','radio','switch','tab','menuitem'].includes(attr(el,'role')))return ['invoke'];
     return [];
   }
+  // One standard-mode top-level document viewport, never an iframe, arbitrary
+  // nested scroller, global mouse or keyboard. No page text or coordinates in
+  // the synthetic scroll control. Explicitly refuse hidden/modal/snap contexts.
+  const scrollKind=k=>k==='scroll_up'||k==='scroll_down';
+  function scrollState(el){
+    if(window!==window.top||document.visibilityState!=='visible'||document.compatMode!=='CSS1Compat'||
+      !el||el!==document.documentElement||el!==document.scrollingElement||!el.isConnected||el.ownerDocument!==document||
+      document.querySelector(':modal')||document.querySelector('[aria-modal="true"]'))return null;
+    const style=getComputedStyle(el),body=document.body?getComputedStyle(document.body):null;
+    const hidden=s=>s.visibility!=='visible'||s.display==='none'||!Number.isFinite(Number(s.opacity))||Number(s.opacity)<=0;
+    if(hidden(style)||['hidden','clip'].includes(style.overflowY)||style.scrollSnapType!=='none'||
+      (body&&(hidden(body)||['hidden','clip'].includes(body.overflowY)||body.scrollSnapType!=='none')))return null;
+    const top=el.scrollTop,left=el.scrollLeft,view=el.clientHeight,height=el.scrollHeight;
+    if(![top,left,view,height].every(Number.isFinite)||view<2||view>32768||height<view||height>100000000)return null;
+    const max=height-view;if(top<0||top>max+1)return null;
+    return {top,left,view,height,max};
+  }
+  function scrollActions(state){const a=[];if(state&&state.top>1)a.push('scroll_up');if(state&&state.top<state.max-1)a.push('scroll_down');return a;}
   const opaque=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  // Internal content-free top-frame identity witness. Never exported as a wire action.
+  if(op==='document_probe')return {ok:true,status:'document_current'};
   if(op==='stop'){delete globalThis[key];return {ok:true,status:'stopped'};}
   if(op==='observe'){
     const items=new Map(),controls=[];
+    const root=document.scrollingElement,scroll=scrollState(root),directions=scrollActions(scroll);
+    if(directions.length){const ref=opaque(),name='Page scroll';items.set(ref,{el:root,name,actions:directions,scroll:true});controls.push({ref,name,actions:directions});}
     for(const el of document.querySelectorAll('button,a[href],input,textarea,[role="button"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"]')){
       const actions=kinds(el);if(!actions.length)continue;
       const name=label(el);if(!name)continue;
@@ -52,6 +74,20 @@ export function browserDom(op, request={}){
   const current=globalThis[key];delete globalThis[key]; // one observation, at most one action
   if(!current||Date.now()>=current.expiry)return deny('observation_expired');
   const hit=current.items.get(request.ref);
+  if(hit?.scroll===true){
+    if(!scrollKind(request.kind)||request.text!==undefined||!hit.actions.includes(request.kind))return deny('element_changed');
+    const el=hit.el,before=scrollState(el);
+    if(!scrollActions(before).includes(request.kind))return deny('scroll_boundary_or_changed');
+    // One bounded 80% viewport step, capped at 800 CSS pixels. Instant avoids
+    // smooth-animation uncertainty; snap contexts refused above. No second call.
+    const delta=Math.min(800,Math.max(1,Math.floor(before.view*.8)))*(request.kind==='scroll_down'?1:-1);
+    const target=Math.min(before.max,Math.max(0,before.top+delta));
+    el.scrollTo({top:target,left:before.left,behavior:'instant'});
+    const after=scrollState(el);
+    const moved=after&&after.view===before.view&&after.height===before.height&&Math.abs(after.left-before.left)<=1&&
+      Math.sign(delta)*(after.top-before.top)>0.5&&Math.abs(after.top-target)<=1;
+    return {ok:true,status:moved?'verified_scroll':'dispatched_unverified',mustObserveAgain:true};
+  }
   if(!hit||!hit.actions.includes(request.kind)||!kinds(hit.el).includes(request.kind)||label(hit.el)!==hit.name)return deny('element_changed');
   const el=hit.el;
   if(request.kind==='invoke'){

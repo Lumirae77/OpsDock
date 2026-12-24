@@ -12,6 +12,7 @@ internal static class FrameEnvelope
     internal sealed record Encrypted(string alg,string key,string iv,string tag,string data);
     internal sealed record Payload(string frame_id,int width,int height,int sourceWidth,int sourceHeight,int expiresInSeconds,long capturedAtUnixMs,string mimeType,Encrypted encrypted);
     internal sealed record Reply(bool ok,string status,Payload frame);
+    internal sealed record NumericReply(bool ok,string status,Payload frame,NumericReadbackEnvelope.Envelope numericReadback);
     const int MaxPng=180*1024;
     static bool Opaque(string? value)=>value is {Length:64} && value.All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9');
     static bool ValidId(string s)=>Guid.TryParseExact(s,"D",out var id)&&id!=Guid.Empty&&id.ToString("D")==s;

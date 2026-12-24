@@ -439,6 +439,7 @@ internal sealed class SemanticWindowBackend
     {
         ArgumentNullException.ThrowIfNull(authorized);
         int requested=refs.Count;
+        using var qaTiming=SemanticActionQaTrace.BeginSequence(requested);
         if(!TryBeginOperation())return new("rejected",requested,0,"busy");
         try
         {
@@ -489,8 +490,12 @@ internal sealed class SemanticWindowBackend
                 (kind == MultilineTextPolicy.Kind ? !MultilineTextPolicy.IsValid(text) : kind == "set_text" ? !ValidText(text) : text is not null))
                 return "unsupported";
 
-            bool CheckTarget() => !token.IsCancellationRequested && authorized() && IsCurrent() &&
-                TryWindow(target.Identity.Handle)?.Title == expected.WindowTitle;
+            bool CheckTarget()
+            {
+                using var timing=SemanticActionQaTrace.Measure(SemanticActionQaTrace.Stage.TargetProof);
+                return !token.IsCancellationRequested && authorized() && IsCurrent() &&
+                    TryWindow(target.Identity.Handle)?.Title == expected.WindowTitle;
+            }
 
             if (!CheckTarget()) return "target_changed";
             var root = AutomationElement.FromHandle(UiaIdentity.Handle);
@@ -558,6 +563,7 @@ internal sealed class SemanticWindowBackend
             // UIA type/name/bounds and current descendant chain before executing.
             bool MatchesElement()
             {
+                using var timing=SemanticActionQaTrace.Measure(SemanticActionQaTrace.Stage.ElementProof);
                 if (!CheckTarget() || !TryWindowBounds(target.Identity.Handle, out var bounds))
                     return false;
                 return element.Current.ProcessId == UiaIdentity.Pid &&
@@ -581,7 +587,7 @@ internal sealed class SemanticWindowBackend
                     token.IsCancellationRequested || !authorized()) return false;
                 dispatched = true; // If provider throws, action outcome is unknown.
                 SemanticActionQaTrace.Record("native_dispatch_begin");
-                perform();
+                using(SemanticActionQaTrace.Measure(SemanticActionQaTrace.Stage.ProviderDispatch))perform();
                 dispatchCompleted = true;
                 SemanticActionQaTrace.Record("native_dispatch_returned");
                 return true;
@@ -710,6 +716,7 @@ internal sealed class SemanticWindowBackend
 
         bool CurrentAfterDispatch()
         {
+            using var timing=SemanticActionQaTrace.Measure(SemanticActionQaTrace.Stage.PostDispatch);
             try { return stillBound?.Invoke() == true; }
             catch (Exception ex) when (IsProviderFailure(ex)) { return false; }
         }

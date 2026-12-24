@@ -24,7 +24,7 @@ public static class Wire
           "start" or "stop"=>Exact(c,"op","session")&&Hex(Str(c,"session")),
           "observe"=>Exact(c,"op","session","seq")&&Hex(Str(c,"session"))&&Int(c,"seq",1),
           "action"=>Hex(Str(c,"session"))&&Hex(Str(c,"ref"))&&Int(c,"seq",1)&&(Str(c,"kind") switch{
-             "invoke"=>Exact(c,"op","session","seq","ref","kind"),
+             "invoke" or "scroll_up" or "scroll_down"=>Exact(c,"op","session","seq","ref","kind"),
              "set_text"=>Exact(c,"op","session","seq","ref","kind","text")&&Text(Str(c,"text")),
              _=>false}),
           _=>false};

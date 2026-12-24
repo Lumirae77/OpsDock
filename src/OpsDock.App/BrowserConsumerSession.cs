@@ -57,8 +57,8 @@ public sealed class BrowserConsumerSession : IDisposable
                 foreach(var e in c.EnumerateArray().Take(100)){
                     if(e.ValueKind!=JsonValueKind.Object||!e.TryGetProperty("ref",out var re)||re.ValueKind!=JsonValueKind.String||re.GetString() is not {Length:32} reference||!reference.All(x=>x is >= '0' and <= '9' or >= 'a' and <= 'f')||!e.TryGetProperty("name",out var ne)||ne.ValueKind!=JsonValueKind.String||!e.TryGetProperty("actions",out var a)||a.ValueKind!=JsonValueKind.Array)continue;
                     string name=ne.GetString()??"";if(name.Length>160)name=name[..160];
-                    var actions=a.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String).Select(x=>x.GetString()!).Where(x=>x is "invoke" or "set_text").Distinct().ToArray();if(actions.Length==0)continue;
-                    controls.Add(new{@ref=reference,name,role=actions.Contains("set_text")?"Edit":"Button",actions});
+                    var actions=a.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String).Select(x=>x.GetString()!).Where(x=>x is "invoke" or "set_text" or "scroll_up" or "scroll_down").Distinct().ToArray();if(actions.Length==0||(actions.Any(x=>x is "scroll_up" or "scroll_down")&&!actions.All(x=>x is "scroll_up" or "scroll_down")))continue;
+                    controls.Add(new{@ref=reference,name,role=actions.Any(action=>action is "scroll_up" or "scroll_down")?"Pane":actions.Contains("set_text")?"Edit":"Button",actions});
                 }
             }
             return new{ok=true,status="observed",controls,truncated,singleUse=true,expiresInSeconds=30};
@@ -66,12 +66,19 @@ public sealed class BrowserConsumerSession : IDisposable
     }
     public async Task<object> ActionAsync(string reference,string kind,string? text,CancellationToken ct)
     {
-        if(!Active||kind is not ("invoke" or "set_text")||(kind=="invoke"&&text is not null)||(kind=="set_text"&&text is null)||Interlocked.Exchange(ref busy,1)!=0)return Denied();
+        if(!Active||kind is not ("invoke" or "set_text" or "scroll_up" or "scroll_down")||(kind!="set_text"&&text is not null)||(kind=="set_text"&&text is null)||Interlocked.Exchange(ref busy,1)!=0)return Denied();
         try{
-            object command=kind=="invoke"?new{op="action",session,seq=seq+1,@ref=reference,kind}:new{op="action",session,seq=seq+1,@ref=reference,kind,text};
-            var r=await pipe.CallLocalAsync(command,ct);string status=Status(r);bool ok=Current&&Ok(r);
+            object command=kind!="set_text"?new{op="action",session,seq=seq+1,@ref=reference,kind}:new{op="action",session,seq=seq+1,@ref=reference,kind,text};
+            var r=await pipe.CallLocalAsync(command,ct);
+            if(!Current||ct.IsCancellationRequested){Dispose();return Denied("outcome_unknown");}
+            string status=Status(r);bool ok=Ok(r);
+            if(!ok&&status=="verified_scroll"){Dispose();return Denied("outcome_unknown");}
             if(ok)seq++;else if(status is "outcome_unknown" or "target_changed" or "revoked" or "idle" or "unavailable")Dispose();
-            return new{ok,status=ok?"dispatched_unverified":status,mustObserveAgain=true,retry=false};
+            bool verifiedScroll=ok&&(kind is "scroll_up" or "scroll_down")&&status=="verified_scroll"&&
+                r.EnumerateObject().Select(x=>x.Name).Order().SequenceEqual(new[]{"mustObserveAgain","ok","status"})&&
+                r.TryGetProperty("mustObserveAgain",out var again)&&again.ValueKind==JsonValueKind.True;
+            if(ok&&(!Current||ct.IsCancellationRequested)){Dispose();return Denied("outcome_unknown");}
+            return new{ok,status=ok?(verifiedScroll?"verified":"dispatched_unverified"):status,mustObserveAgain=true,retry=false};
         }catch(ArgumentException){return Denied("not_dispatched");}catch{Dispose();return Denied("outcome_unknown");}finally{Volatile.Write(ref busy,0);}
     }
     public async Task<bool> StopAsync(CancellationToken ct)

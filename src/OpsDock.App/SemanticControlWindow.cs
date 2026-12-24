@@ -29,6 +29,8 @@ internal sealed class SemanticControlWindow : Window
         internal readonly bool Visual=visual;
         internal readonly bool CoordinateEnabled=coordinate;
         internal readonly bool Hybrid=hybrid;
+        internal volatile bool NumericReadbackArmed;
+        internal long NumericSequenceAt;
         internal BackgroundCoordinateBackend.Frame? CoordinateWitness;
         internal volatile bool Active=active;
         internal volatile bool FrameEnabled;
@@ -1766,8 +1768,17 @@ internal sealed class SemanticControlWindow : Window
         {
             using var client=SemanticWebAgent.NewClient();
             var binding=webDevice??throw new InvalidOperationException("Device link required.");
-            var grant=s.Visual?
-                await PersistentDeviceClient.ArmVisualAsync(client,binding,relay,s.CoordinateEnabled,epoch,()=>host.Epoch,s.Stop.Token):
+            bool numeric=false;
+#if OPSDOCK_CONSUMER_VALIDATION
+            // Explicit QA opt-in for paired V27 relay only. Old endpoint behavior
+            // is unchanged when off. No fallback after the new endpoint fails.
+            if(s.Visual&&s.FrameEnabled&&Environment.GetEnvironmentVariable("OPSDOCK_QA_NUMERIC_READBACK_ENABLED")=="true")
+                numeric=await RunNative(()=>KnownCalculatorReadback.IsSupported(s.Scope,s.Stop.Token)).WaitAsync(s.Stop.Token);
+#endif
+            if(!ReferenceEquals(share,s)||host.Epoch!=epoch||s.Stop.IsCancellationRequested)return;
+            var grant=numeric?
+                await PersistentDeviceClient.ArmVisualNumericAsync(client,binding,relay,s.CoordinateEnabled,epoch,()=>host.Epoch,s.Stop.Token):
+                s.Visual?await PersistentDeviceClient.ArmVisualAsync(client,binding,relay,s.CoordinateEnabled,epoch,()=>host.Epoch,s.Stop.Token):
                 await PersistentDeviceClient.ArmAsync(client,binding,relay,epoch,()=>host.Epoch,s.Stop.Token);
             if(!ReferenceEquals(share,s)||host.Epoch!=epoch||s.Stop.IsCancellationRequested)
             {
@@ -1781,6 +1792,7 @@ internal sealed class SemanticControlWindow : Window
                 }catch(Exception){}
                 return;
             }
+            s.NumericReadbackArmed=numeric;
             overlay?.SetReport(T("Сообщение","Message"),T("Подключено. Можно работать в ChatGPT.","Connected. You can use ChatGPT now."));
             await host.RunWebPairingAsync(grant.AgentEndpoint,grant.AgentToken,grant.Lease,s.Stop.Token);
         }
@@ -1820,6 +1832,7 @@ internal sealed class SemanticControlWindow : Window
         if(!ReferenceEquals(share,s)||s.Stop.IsCancellationRequested||!s.Active||s.LocalVoice)return;
         if(s.Visual&&!s.Hybrid&&!enabled){Interlocked.Exchange(ref s.CoordinateWitness,null);Revoke(T("Показ окна остановлен; подготовь новый сеанс.","Window sharing stopped; prepare a new session."));return;}
         if(s.FrameEnabled==enabled)return;
+        Interlocked.Exchange(ref s.NumericSequenceAt,0);
         Interlocked.Exchange(ref s.CoordinateWitness,null);
         s.FrameEnabled=false;
         Interlocked.Increment(ref s.FrameEpoch);
@@ -2053,6 +2066,10 @@ internal sealed class SemanticControlWindow : Window
         if(!s.Active)return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("remote_start_required");
         if(remote&&s.LocalVoice)return req.Op=="coordinate"?CoordinateNotDispatched("access_revoked"):SemanticPipeEndpoint.Error("local_voice_only");
         if(req.Op!="frame"&&req.Op!="coordinate")Interlocked.Exchange(ref s.CoordinateWitness,null);
+        // Only one immediate explicit numeric verification may consume a full
+        // sequence witness; ordinary frame/observe/report/action invalidates it.
+        if(req.Op!="status"&&!(req.Op=="frame"&&req.WebNumericReadback))
+            Interlocked.Exchange(ref s.NumericSequenceAt,0);
         if(req.Op=="report")
         {
             if(!remote||s.LocalVoice||req.Text is null||req.Kind is null)return SemanticPipeEndpoint.Error("report_not_allowed");
@@ -2064,6 +2081,7 @@ internal sealed class SemanticControlWindow : Window
         if (s.Busy || NativeBusy)
         {
             if(req.Op is "coordinate" or "frame")Interlocked.Exchange(ref s.CoordinateWitness,null);
+            if(req.WebNumericReadback)Interlocked.Exchange(ref s.NumericSequenceAt,0);
             return req.Op=="coordinate"?CoordinateNotDispatched("busy"):SemanticPipeEndpoint.Error("busy");
         }
         if(req.Op=="coordinate")return await CoordinateAsync(s,req,token);
@@ -2072,7 +2090,7 @@ internal sealed class SemanticControlWindow : Window
         {
             if(!remote||s.LocalVoice||s.Scope.Mode!="window"||req.SequenceRefs is null)
                 return SequenceReply(new("rejected",req.SequenceRefs?.Count??0,0,"unsupported"));
-            return await InvokeSequenceAsync(s,req.SequenceRefs,token);
+            return await InvokeSequenceAsync(s,req.SequenceRefs,token,req.WebJob is not null);
         }
         if(req.Op=="frame")
         {
@@ -2112,41 +2130,71 @@ internal sealed class SemanticControlWindow : Window
 
     private async Task<object> WebVisualFrameAsync(Share s,SemanticRequest req,CancellationToken token)
     {
+        bool numeric=req.WebNumericReadback;
+        void Trace(string reason){if(numeric)SemanticActionQaTrace.Numeric(reason);}
+        long sequenceAt=Interlocked.Exchange(ref s.NumericSequenceAt,0);
+        if(numeric&&(!s.NumericReadbackArmed||sequenceAt==0||Stopwatch.GetElapsedTime(sequenceAt)>TimeSpan.FromSeconds(12)))
+            {Trace("sequence_gate");return SemanticPipeEndpoint.Error("frame_disabled");}
         if(!s.Visual||s.LocalVoice||!s.Active||!s.FrameEnabled||s.FrameLease is not { } lease||
             req.WebFrameKey is not { } key||req.WebLease is not { } webLease||req.WebJob is not { } webJob||
             s.Scope.Mode!="window"||s.Scope.Targets.Count!=1)
-            return SemanticPipeEndpoint.Error("frame_disabled");
+            {Trace("scope_gate");return SemanticPipeEndpoint.Error("frame_disabled");}
         long epoch=Interlocked.Read(ref s.FrameEpoch);
         marker?.Close();marker=null;lastMarkerPoint=null;
         s.Busy=true;UpdateButtons();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token,token,lease.Token);
         limit.CancelAfter(TimeSpan.FromSeconds(14));
-        bool Current()=>ReferenceEquals(Volatile.Read(ref share),s)&&!limit.IsCancellationRequested&&
-            !s.Stop.IsCancellationRequested&&s.Active&&s.FrameEnabled&&s.Visual&&epoch==Interlocked.Read(ref s.FrameEpoch)&&s.Scope.IsCurrent();
+        bool LeaseCurrent()=>ReferenceEquals(Volatile.Read(ref share),s)&&!limit.IsCancellationRequested&&
+            !s.Stop.IsCancellationRequested&&s.Active&&s.FrameEnabled&&s.Visual&&epoch==Interlocked.Read(ref s.FrameEpoch);
+        bool Current()=>LeaseCurrent()&&s.Scope.IsCurrent();
         try
         {
-            var captured=await SemanticFrameCapture.CaptureCoordinateAsync(s.Scope,Current,s.CoordinateEnabled,limit.Token);
-            if(!Current())return SemanticPipeEndpoint.Error("access_revoked");
+            NumericFrameAgreement.Observation? before=null;
+            if(numeric)
+            {
+                before=await RunNative(()=>KnownCalculatorReadback.Read(s.Scope,LeaseCurrent,limit.Token)).WaitAsync(limit.Token);
+                if(before is null||!Current()){Trace("before_missing");return SemanticPipeEndpoint.Error(Current()?"frame_disabled":"access_revoked");}
+            }
+            // Numeric verification never creates a coordinate-action witness.
+            var captured=await SemanticFrameCapture.CaptureCoordinateAsync(s.Scope,Current,s.CoordinateEnabled&&!numeric,limit.Token);
+            if(!Current()){Trace("scope_revoked");return SemanticPipeEndpoint.Error("access_revoked");}
             var result=System.Text.Json.JsonSerializer.SerializeToElement(captured.Response);
-            if(!result.TryGetProperty("ok",out var ok)||!ok.GetBoolean())return captured.Response;
+            if(!result.TryGetProperty("ok",out var ok)||!ok.GetBoolean()){Trace("capture_refused");return captured.Response;}
             var f=result.GetProperty("frame");
             var metadata=new FrameEnvelope.Metadata(f.GetProperty("frame_id").GetString()!,f.GetProperty("width").GetInt32(),f.GetProperty("height").GetInt32(),
                 f.GetProperty("sourceWidth").GetInt32(),f.GetProperty("sourceHeight").GetInt32(),f.GetProperty("expiresInSeconds").GetInt32(),f.GetProperty("capturedAtUnixMs").GetInt64(),f.GetProperty("mimeType").GetString()!);
+            NumericReadbackEnvelope.Envelope? numericReadback=null;
+            if(numeric)
+            {
+                var after=await RunNative(()=>KnownCalculatorReadback.Read(s.Scope,LeaseCurrent,limit.Token)).WaitAsync(limit.Token);
+                if(!Current()){Trace("scope_revoked");return SemanticPipeEndpoint.Error("access_revoked");}
+                if(!NumericFrameAgreement.Match(before,after,metadata.sourceWidth,metadata.sourceHeight,captured.CapturedMonotonic,metadata.capturedAtUnixMs))
+                    {Trace(after is null?"after_missing":"agreement_refused");return SemanticPipeEndpoint.Error("frame_disabled");}
+                numericReadback=NumericReadbackEnvelope.Seal(key,webLease,webJob,metadata.frame_id,after!.UnixMs,after.Result);Trace("sidecar_sealed");
+            }
             byte[] png=Convert.FromBase64String(f.GetProperty("data").GetString()!);
             FrameEnvelope.Reply sealedFrame;
             try
             {
-                if(!Current())return SemanticPipeEndpoint.Error("access_revoked");
+                if(!Current()){Trace("scope_revoked");return SemanticPipeEndpoint.Error("access_revoked");}
                 sealedFrame=FrameEnvelope.Seal(key,webLease,webJob,metadata,png);
             }
             finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(png);}
-            if(!Current()||s.CoordinateEnabled&&(captured.Witness is null||!captured.Witness.Fresh))
-                return SemanticPipeEndpoint.Error("frame_expired");
+            if(!Current()||!numeric&&s.CoordinateEnabled&&(captured.Witness is null||!captured.Witness.Fresh))
+                {Trace("frame_expired");return SemanticPipeEndpoint.Error("frame_expired");}
+            if(numeric)
+            {
+                // Both encrypted products are bound to same job/frame; ordinary
+                // frame parser never accepts a sidecar from any other request.
+                if(numericReadback is null||Stopwatch.GetElapsedTime(captured.CapturedMonotonic)>=TimeSpan.FromSeconds(15))
+                    {Trace("frame_expired");return SemanticPipeEndpoint.Error("frame_expired");}
+                Trace("frame_sealed");return new FrameEnvelope.NumericReply(true,"frame",sealedFrame.frame,numericReadback);
+            }
             Interlocked.Exchange(ref s.CoordinateWitness,captured.Witness);
             return sealedFrame;
         }
-        catch(OperationCanceledException){return SemanticPipeEndpoint.Error("frame_interrupted");}
-        catch(Exception){return SemanticPipeEndpoint.Error("frame_failed");}
+        catch(OperationCanceledException){Trace("interrupted");return SemanticPipeEndpoint.Error("frame_interrupted");}
+        catch(Exception){Trace("exception");return SemanticPipeEndpoint.Error("frame_failed");}
         finally{s.Busy=false;if(!closed)UpdateButtons();}
     }
 
@@ -2254,7 +2302,7 @@ internal sealed class SemanticControlWindow : Window
         last_status=result.LastStatus,mustObserveAgain=true,retry=false
     };
 
-    private async Task<object> InvokeSequenceAsync(Share s,IReadOnlyList<string> refs,CancellationToken token)
+    private async Task<object> InvokeSequenceAsync(Share s,IReadOnlyList<string> refs,CancellationToken token,bool fromWeb=false)
     {
         if(!ReferenceEquals(share,s)||!s.Active||s.Stop.IsCancellationRequested||token.IsCancellationRequested||NativeBusy)
             return SequenceReply(new("rejected",refs.Count,0,"access_revoked"));
@@ -2282,6 +2330,9 @@ internal sealed class SemanticControlWindow : Window
                 Revoke(T("Целевое окно изменилось.","Target changed."));
                 return SequenceReply(new("outcome_unknown",refs.Count,result.Dispatched,"target_changed_after_dispatch"));
             }
+            if(fromWeb&&s.NumericReadbackArmed&&s.Visual&&s.FrameEnabled&&result.Status=="dispatched_unverified"&&
+                result.Requested==refs.Count&&result.Dispatched==refs.Count&&!ct.IsCancellationRequested)
+                Interlocked.Exchange(ref s.NumericSequenceAt,Stopwatch.GetTimestamp());
             status.Text=T("Последовательность: ","Sequence: ")+result.Dispatched+"/"+result.Requested+
                 T(". Проверь результат свежим наблюдением.",". Verify with fresh observation.");
             return SequenceReply(result);

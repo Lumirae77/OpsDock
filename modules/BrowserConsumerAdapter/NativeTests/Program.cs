@@ -18,3 +18,10 @@ using var res=JsonDocument.Parse("""{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","re
 Check(Wire.Response(res.RootElement,id)&&!Wire.Response(res.RootElement,"dddddddddddddddddddddddddddddddd"),"matched response");
 using var ms=new MemoryStream();await Wire.Write(ms,doc.RootElement,CancellationToken.None);ms.Position=0;using var read=await Wire.Read(ms,CancellationToken.None);Check(Wire.Command(read.RootElement,id),"framed roundtrip");
 using var oversized=new MemoryStream(BitConverter.GetBytes(2*1024*1024));try{using var broken=await Wire.Read(oversized,CancellationToken.None);throw new Exception("size accepted");}catch(IOException){Console.WriteLine("PASS bounded message");}
+foreach(string kind in new[]{"scroll_up","scroll_down"})
+{
+ var command=new{ id,command=new{op="action",session=new string('b',32),seq=2,@ref=new string('c',32),kind}};
+ using var js=JsonDocument.Parse(JsonSerializer.Serialize(command));Check(Wire.Command(js.RootElement,id),"scroll exact command "+kind);
+ using var text=JsonDocument.Parse(JsonSerializer.Serialize(new{id,command=new{op="action",session=new string('b',32),seq=2,@ref=new string('c',32),kind,text="no"}}));Check(!Wire.Command(text.RootElement,id),"scroll extra text refused");
+ using var point=JsonDocument.Parse(JsonSerializer.Serialize(new{id,command=new{op="action",session=new string('b',32),seq=2,@ref=new string('c',32),kind,x=5,y=6}}));Check(!Wire.Command(point.RootElement,id),"scroll arbitrary coordinate refused");
+}

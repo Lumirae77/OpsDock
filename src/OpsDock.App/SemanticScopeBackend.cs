@@ -152,7 +152,10 @@ internal sealed class SemanticScopeBackend
             return new("rejected",refs.Count,0,"unknown_or_expired_control");
         if(token.IsCancellationRequested || !authorized() || !IsCurrent())
             return new("rejected",refs.Count,0,"access_revoked");
-        return backend.InvokeSequence(refs,token,()=>authorized()&&!token.IsCancellationRequested&&IsCurrent());
+        return backend.InvokeSequence(refs,token,()=>{
+            using var timing=SemanticActionQaTrace.Measure(SemanticActionQaTrace.Stage.ScopeAuthority);
+            return authorized()&&!token.IsCancellationRequested&&IsCurrent();
+        });
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
